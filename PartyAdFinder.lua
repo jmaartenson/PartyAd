@@ -259,11 +259,12 @@ function F.set_enabled(enabled)
         PartyAd.finder_channel.start()
     else
         F.stop()
+        local sent_end = false
         if withdraw then
-            PartyAd.finder_channel.send(withdraw.body)
+            sent_end = PartyAd.finder_channel.send(withdraw.body)
             withdraw = nil
         end
-        PartyAd.finder_channel.stop()
+        PartyAd.finder_channel.stop(sent_end)
     end
     return true
 end

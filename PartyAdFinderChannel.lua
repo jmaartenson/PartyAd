@@ -262,7 +262,7 @@ local function pa_set(state, reason, number, filter)
     pa_listen("LOADING_BEGIN", track_loading)
     pa_listen("LOADING_END", track_loading)
     pa_listen("CHAT_TEXT_ARRIVED", connected or state == "joining")
-    pa_listen("SETTINGS_CHAT_UPDATED", connected)
+    pa_listen("SETTINGS_CHAT_UPDATED", connected or state == "leaving")
     if
         current.state == state
         and current.reason == reason
@@ -307,6 +307,9 @@ local function pa_reconcile(dispatch, expired, number, filter, free)
     if not player or free == nil or (recovering and not number) then
         if expired then
             request, recovering, bound = nil, nil, nil
+            if not enabled then
+                pa_restore(false)
+            end
             pa_set(enabled and "failed" or "off", enabled and errors.unavailable or errors.release)
         elseif current.state ~= "failed" then
             pa_set("checking", errors.channels)
@@ -321,15 +324,29 @@ local function pa_reconcile(dispatch, expired, number, filter, free)
     if not enabled or request == "leave" then
         if not number and request ~= "join" then
             saved.finder_channel_owner, request = nil, nil
+            pa_restore(false)
             if not enabled then
                 pa_set("off")
                 return
             end
         elseif expired then
             request = nil
+            pa_restore(false)
             pa_set(enabled and "failed" or "off", errors.release)
             return
         else
+            -- The final END echo can arrive after Stop. Keep the actual slot
+            -- hidden through leave confirmation, including moves and new tabs.
+            if number then
+                pa_hide(filter)
+            end
+            if dispatch and number and not request and saved.finder_channel_owner ~= character then
+                -- A player-owned membership stays joined. Give the last echo
+                -- one transport tick, then return the tab to the player.
+                pa_restore(false)
+                pa_set("off", errors.manual)
+                return
+            end
             pa_set("leaving")
             if not request and dispatch and number and saved.finder_channel_owner == character then
                 request = "leave"
@@ -412,19 +429,24 @@ function C.retry()
     return true
 end
 
-function C.stop()
+function C.stop(sent_end)
     local manually_joined = bound and not current.owned
     enabled, bound, recovering = false, nil, nil
-    pa_restore(false)
-    if request or (character and PartyAd.saved.finder_channel_owner == character) then
+    if
+        request
+        or (character and PartyAd.saved.finder_channel_owner == character)
+        or (manually_joined and sent_end and PartyAd.saved.finder_chat_filters)
+    then
         if not pa_supported() then
             request = nil
+            pa_restore(false)
             pa_set("off", errors.release)
             return
         end
         timeout = TIMEOUT
         pa_set("leaving")
     else
+        pa_restore(false)
         pa_set("off", manually_joined and errors.manual or nil)
     end
 end
@@ -493,7 +515,7 @@ function PartyAd.OnFinderChannelsUpdated()
 end
 
 function PartyAd.OnFinderChatTabsUpdated()
-    if not loading and current.connected then
+    if not loading and (current.connected or current.state == "leaving") then
         pa_reconcile(false, false, pa_scan())
     end
 end

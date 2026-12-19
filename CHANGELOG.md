@@ -11,7 +11,7 @@ PartyAd helps Return of Reckoning players find or recruit for a single party.
 - Click an activity name to see a suggested lineup. When six players fit, choose **Start this group** and **Confirm and lead** to replace your solo listing with a group at 1/6. Send the invites yourself from **Discovered**.
 - **Recruit players** combines Finder matches and LFG chat leads in **Discovered**. You can still use a custom purpose, update your party note and post once to LFG.
 - **Show chat** and hover history label each message with `LFG:` or `General:`.
-- Finder automatically joins `PartyAdFinder`, a [custom chat channel](https://wiki.returnofreckoning.com/Chat_Channels) for your side. It waits if no slot is free. Uncheck **Enable Finder** in **Find a group → Settings** to turn it off.
+- Finder automatically joins `PartyAdFinder`, a [custom chat channel](https://wiki.returnofreckoning.com/Chat_Channels) for your side. It waits if no slot is free. To turn it off, uncheck **Enable Finder** in **Find a group → Settings** and click **Save settings**. Finder keeps the final withdrawal message hidden while leaving its channel.
 - Listings last 60 minutes by default. Change the duration up to four hours and set private reminders, initially every 15 minutes. The movable icon and Compact view show the time left. **X** hides the compact window. **Stop** ends the listing.
 - Joining a party ends your solo listing. Full groups stay visible and reopen vacancies until the leader delists or time runs out.
 - **Auto-update note** now defaults on for new settings. Existing choices stay unchanged. Note updates, chat scanning and Auto Inviter pause when you leave **Recruit players**.

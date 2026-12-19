@@ -49,4 +49,6 @@ PartyAd automatically joins `PartyAdFinder`, a custom channel for your side. Ord
 
 Finder uses one chat slot. If all slots are taken, it waits for space. Check `/channellist` to see which channels you're in. Channel numbers can differ between players. See the [RoR chat channel guide](https://wiki.returnofreckoning.com/Chat_Channels).
 
-If the server refuses the connection, check `/partyad status` and try `/partyad finder retry`. To turn Finder off, open **Find a group → Settings**, uncheck **Enable Finder** and save. This stops your listing and greys out Finder controls. You can still use the icon, party notes, chat leads and public LFG ads.
+If the server refuses the connection, check `/partyad status` and try `/partyad finder retry`.
+
+To turn Finder off, open **Find a group → Settings**, uncheck **Enable Finder** and click **Save settings**. Switching tabs without saving leaves your listing active. Recruit settings take effect immediately. You can still use the icon, party notes, chat leads and public LFG ads with Finder off.
