@@ -1,0 +1,468 @@
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../Interface.xsd">
+    <Assets>
+        <Texture name="PartyAd_Horn" file="Textures\PartyAdIcon.tga" />
+        <Texture name="PartyAd_HornBadge" file="Textures\PartyAdBadge.tga" />
+    </Assets>
+    <Scripts>
+        <Script file="PartyAdWindow.lua" />
+        <Script file="PartyAdFinderWidgets.lua" />
+        <Script file="PartyAdFinderWindow.lua" />
+        <Script file="PartyAdRecruitWindow.lua" />
+        <Script file="PartyAdFloating.lua" />
+    </Scripts>
+
+    <Windows>
+        <!-- Silent containers for paging and changing views. -->
+        <Window name="PartyAdPanel" handleinput="true" popable="false" />
+        <Button name="PartyAd_PurposePresetComboBoxSelectedButton" inherits="EA_Button_DefaultResizableComboBoxSelected">
+            <Size>
+                <AbsPoint x="276" y="28" />
+            </Size>
+            <OverlayOffset x="249" y="0" />
+        </Button>
+
+        <Button name="PartyAd_PurposePresetComboBoxMenuButton" inherits="EA_Button_DefaultMenuButton">
+            <Size>
+                <AbsPoint x="271" y="28" />
+            </Size>
+        </Button>
+
+        <ComboBox name="PartyAd_PurposePresetComboBoxTemplate" selectedbutton="PartyAd_PurposePresetComboBoxSelectedButton"
+                  menubackground="EA_Window_ComboBoxMenuBackground" menuitembutton="PartyAd_PurposePresetComboBoxMenuButton"
+                  scrollbar="EA_ScrollBar_DefaultVerticalChain" maxvisibleitems="10">
+            <Size>
+                <AbsPoint x="276" y="28" />
+            </Size>
+            <MenuButtonOffset x="5" y="5" />
+        </ComboBox>
+
+        <Button name="PartyAd_SelfRoleComboBoxSelectedButton" inherits="EA_Button_DefaultResizableComboBoxSelected" font="font_default_text_small" textAutoFitMinScale="0.5" warnOnTextCropped="false">
+            <Size>
+                <AbsPoint x="252" y="28" />
+            </Size>
+            <OverlayOffset x="225" y="0" />
+            <TextOffset x="5" y="5" />
+        </Button>
+
+        <Button name="PartyAd_SelfRoleComboBoxMenuButton" inherits="EA_Button_DefaultMenuButton" font="font_default_text_small" textAutoFitMinScale="0.5" warnOnTextCropped="false">
+            <Size>
+                <AbsPoint x="247" y="28" />
+            </Size>
+            <TextOffset x="3" y="3" />
+        </Button>
+
+        <ComboBox name="PartyAd_SelfRoleComboBoxTemplate" selectedbutton="PartyAd_SelfRoleComboBoxSelectedButton"
+                  menubackground="EA_Window_ComboBoxMenuBackground" menuitembutton="PartyAd_SelfRoleComboBoxMenuButton"
+                  scrollbar="EA_ScrollBar_DefaultVerticalChain" maxvisibleitems="10">
+            <Size>
+                <AbsPoint x="252" y="28" />
+            </Size>
+            <MenuButtonOffset x="5" y="5" />
+        </ComboBox>
+
+        <Button name="PartyAd_AutoInviteSelectedButton" inherits="EA_Button_DefaultResizableComboBoxSelected" font="font_default_text_small" textAutoFitMinScale="0.5" warnOnTextCropped="false">
+            <Size><AbsPoint x="180" y="28" /></Size>
+            <OverlayOffset x="153" y="0" />
+            <TextOffset x="5" y="5" />
+        </Button>
+        <Button name="PartyAd_AutoInviteMenuButton" inherits="EA_Button_DefaultMenuButton" font="font_default_text_small">
+            <Size><AbsPoint x="175" y="28" /></Size>
+            <TextOffset x="3" y="3" />
+        </Button>
+        <ComboBox name="PartyAd_AutoInviteComboBoxTemplate" selectedbutton="PartyAd_AutoInviteSelectedButton"
+                  menubackground="EA_Window_ComboBoxMenuBackground" menuitembutton="PartyAd_AutoInviteMenuButton"
+                  scrollbar="EA_ScrollBar_DefaultVerticalChain" maxvisibleitems="4">
+            <Size><AbsPoint x="180" y="28" /></Size>
+            <MenuButtonOffset x="5" y="5" />
+        </ComboBox>
+
+        <Window name="PartyAdLauncher" inherits="EA_Window_Default" movable="true" layer="secondary" savesettings="false" handleinput="true">
+            <Size><AbsPoint x="58" y="58" /></Size>
+            <Anchors><Anchor point="center" relativePoint="center" relativeTo="Root"><AbsPoint x="-506" y="-275" /></Anchor></Anchors>
+            <EventHandlers>
+                <EventHandler event="OnLButtonDown" function="PartyAdWindow.OnFloatingDown" />
+                <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnFloatingUp" />
+                <EventHandler event="OnRButtonUp" function="PartyAdWindow.OnFloatingLock" />
+                <EventHandler event="OnMouseOver" function="PartyAdWindow.OnFloatingOver" />
+                <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.HideWidgetTip" />
+            </EventHandlers>
+        </Window>
+
+        <Window name="PartyAdMini" inherits="EA_Window_Default" movable="true" layer="secondary" savesettings="false" handleinput="true">
+            <Size><AbsPoint x="480" y="88" /></Size>
+            <Anchors><Anchor point="center" relativePoint="center" relativeTo="Root"><AbsPoint x="0" y="-185" /></Anchor></Anchors>
+            <EventHandlers>
+                <EventHandler event="OnLButtonDown" function="PartyAdWindow.OnFloatingDown" />
+                <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnFloatingUp" />
+                <EventHandler event="OnRButtonUp" function="PartyAdWindow.OnFloatingLock" />
+                <EventHandler event="OnMouseOver" function="PartyAdWindow.OnFloatingOver" />
+                <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.HideWidgetTip" />
+            </EventHandlers>
+        </Window>
+
+        <Window name="PartyAdFinderWindow" inherits="EA_Window_Default" movable="true" layer="secondary" savesettings="false" handleinput="true">
+            <Size><AbsPoint x="878" y="668" /></Size>
+            <Anchors><Anchor point="center" relativePoint="center" relativeTo="Root"><AbsPoint x="0" y="0" /></Anchor></Anchors>
+            <EventHandlers>
+                <EventHandler event="OnHidden" function="PartyAdWindow.ClearWidgetTip" />
+                <EventHandler event="OnKeyEscape" function="PartyAdWindow.Hide" />
+            </EventHandlers>
+        </Window>
+
+        <Window name="PartyAdWindow" inherits="EA_Window_Default" movable="true" layer="secondary" savesettings="true" handleinput="true">
+            <Size><AbsPoint x="878" y="668" /></Size>
+            <Anchors><Anchor point="center" relativePoint="center" relativeTo="Root"><AbsPoint x="0" y="0" /></Anchor></Anchors>
+            <EventHandlers>
+                <EventHandler event="OnInitialize" function="PartyAdWindow.Initialize" />
+                <EventHandler event="OnHidden" function="PartyAdWindow.OnHidden" />
+                <EventHandler event="OnShown" function="PartyAdWindow.OnShown" />
+                <EventHandler event="OnUpdate" function="PartyAdWindow.OnUpdate" />
+                <EventHandler event="OnKeyEscape" function="PartyAdWindow.Hide" />
+            </EventHandlers>
+            <Windows>
+                <Window name="$parentTitleBar" inherits="EA_TitleBar_Default" />
+                <Button name="$parentClose" inherits="EA_Button_DefaultWindowClose">
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.Hide" />
+                    </EventHandlers>
+                </Button>
+
+                <!-- Both tabs use the same content origin below the navigation. -->
+                <Window name="$parentBody" handleinput="false">
+                    <Size><AbsPoint x="878" y="612" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="0" y="56" /></Anchor></Anchors>
+                </Window>
+                <!-- Purpose -->
+                <Label name="$parentPurposePresetLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left" wordwrap="false" handleinput="true">
+                    <Size><AbsPoint x="92" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="28" y="53" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Label>
+                <ComboBox name="$parentPurposePresetComboBox" inherits="PartyAd_PurposePresetComboBoxTemplate">
+                    <Size><AbsPoint x="276" y="28" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="122" y="48" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnSelChanged" function="PartyAdWindow.OnSelChangedPurposePreset" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </ComboBox>
+                <EditBox name="$parentPurposeEditBox" inherits="EA_EditBox_DefaultFrame" font="font_default_text" history="10" maxchars="48" taborder="1">
+                    <Size><AbsPoint x="403" y="29" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="439" y="48" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnTextChanged" function="PartyAdWindow.OnPurposeTextChanged" />
+                        <EventHandler event="OnFocusLost" function="PartyAdWindow.OnPurposeFocusLost" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </EditBox>
+
+                <!-- Role targets -->
+                <Label name="$parentTargetsLabel" inherits="EA_Label_DefaultText" font="font_default_war_heading" textalign="leftcenter" wordwrap="false">
+                    <Size><AbsPoint x="245" y="30" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="28" y="109" /></Anchor></Anchors>
+                </Label>
+                <Label name="$parentCurrentColumnLabel" inherits="EA_Label_DefaultText" font="font_default_text_small" textalign="center" wordwrap="false">
+                    <Size><AbsPoint x="87" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="236" y="146" /></Anchor></Anchors>
+                </Label>
+                <Label name="$parentTankLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="leftcenter" wordwrap="false">
+                    <Size><AbsPoint x="103" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="35" y="177" /></Anchor></Anchors>
+                </Label>
+                <Button name="$parentTankMinusButton" inherits="EA_Button_DefaultMinus">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="145" y="181" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnMinusTank" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentTankValue" inherits="EA_Label_DefaultText" layer="default" handleinput="false" font="font_default_text" textalign="center" wordwrap="false">
+                    <Size><AbsPoint x="42" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="165" y="177" /></Anchor></Anchors>
+                </Label>
+                <Button name="$parentTankPlusButton" inherits="EA_Button_DefaultPlus">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="209" y="181" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnPlusTank" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentTankCurrentValue" inherits="EA_Label_DefaultText" font="font_default_text" textalign="center" wordwrap="false">
+                    <Size><AbsPoint x="73" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="243" y="177" /></Anchor></Anchors>
+                </Label>
+                <Label name="$parentHealerLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="leftcenter" wordwrap="false">
+                    <Size><AbsPoint x="103" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="35" y="218" /></Anchor></Anchors>
+                </Label>
+                <Button name="$parentHealerMinusButton" inherits="EA_Button_DefaultMinus">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="145" y="222" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnMinusHealer" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentHealerValue" inherits="EA_Label_DefaultText" layer="default" handleinput="false" font="font_default_text" textalign="center" wordwrap="false">
+                    <Size><AbsPoint x="42" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="165" y="218" /></Anchor></Anchors>
+                </Label>
+                <Button name="$parentHealerPlusButton" inherits="EA_Button_DefaultPlus">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="209" y="222" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnPlusHealer" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentHealerCurrentValue" inherits="EA_Label_DefaultText" font="font_default_text" textalign="center" wordwrap="false">
+                    <Size><AbsPoint x="73" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="243" y="218" /></Anchor></Anchors>
+                </Label>
+                <Label name="$parentDpsLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="leftcenter" wordwrap="false">
+                    <Size><AbsPoint x="103" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="35" y="259" /></Anchor></Anchors>
+                </Label>
+                <Button name="$parentDpsMinusButton" inherits="EA_Button_DefaultMinus">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="145" y="263" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnMinusDps" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentDpsValue" inherits="EA_Label_DefaultText" layer="default" handleinput="false" font="font_default_text" textalign="center" wordwrap="false">
+                    <Size><AbsPoint x="42" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="165" y="259" /></Anchor></Anchors>
+                </Label>
+                <Button name="$parentDpsPlusButton" inherits="EA_Button_DefaultPlus">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="209" y="263" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnPlusDps" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentDpsCurrentValue" inherits="EA_Label_DefaultText" font="font_default_text" textalign="center" wordwrap="false">
+                    <Size><AbsPoint x="73" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="243" y="259" /></Anchor></Anchors>
+                </Label>
+                <Label name="$parentSelfRoleLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left" wordwrap="false" handleinput="true">
+                    <Size><AbsPoint x="100" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="31" y="318" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Label>
+                <ComboBox name="$parentSelfRoleComboBox" inherits="PartyAd_SelfRoleComboBoxTemplate">
+                    <Size><AbsPoint x="252" y="28" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="140" y="313" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnSelChanged" function="PartyAdWindow.OnSelChangedSelfRole" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </ComboBox>
+
+                <!-- Options -->
+                <Label name="$parentOptionsLabel" inherits="EA_Label_DefaultText" font="font_default_war_heading" textalign="leftcenter" wordwrap="false">
+                    <Size><AbsPoint x="245" y="30" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="28" y="109" /></Anchor></Anchors>
+                </Label>
+                <Button name="$parentUseDetectedNeedsButton" inherits="EA_Button_DefaultCheckBox">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="33" y="140" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnToggleDetectedNeeds" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentUseDetectedNeedsLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left" wordwrap="false" handleinput="true">
+                    <Size><AbsPoint x="331" y="25" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="63" y="141" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnToggleDetectedNeedsLabel" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Label>
+                <Button name="$parentUseSpecCheckButton" inherits="EA_Button_DefaultCheckBox">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="33" y="170" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnToggleSpecCheck" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentUseSpecCheckLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left" wordwrap="false" handleinput="true">
+                    <Size><AbsPoint x="331" y="25" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="63" y="171" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnToggleSpecCheckLabel" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Label>
+                <Button name="$parentAutoNoteButton" inherits="EA_Button_DefaultCheckBox">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="33" y="230" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnToggleAutoNote" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentAutoNoteLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left" wordwrap="false" handleinput="true">
+                    <Size><AbsPoint x="331" y="25" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="63" y="231" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnToggleAutoNote" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Label>
+                <Button name="$parentScanLfgButton" inherits="EA_Button_DefaultCheckBox">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="33" y="260" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnToggleLfgScan" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverLfgScanOption" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndLfgScanOption" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentScanLfgLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left" wordwrap="false" handleinput="true">
+                    <Size><AbsPoint x="331" y="25" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="63" y="261" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnToggleLfgScanLabel" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverLfgScanOption" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndLfgScanOption" />
+                    </EventHandlers>
+                </Label>
+                <Button name="$parentAutoInviteButton" inherits="EA_Button_DefaultCheckBox">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="33" y="290" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnToggleAutoInvite" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentAutoInviteLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left" handleinput="true">
+                    <Size><AbsPoint x="331" y="25" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="63" y="291" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnToggleAutoInvite" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Label>
+                <ComboBox name="$parentAutoInviteModeComboBox" inherits="PartyAd_AutoInviteComboBoxTemplate">
+                    <Size><AbsPoint x="180" y="28" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="32" y="325" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnSelChanged" function="PartyAdWindow.OnAutoInviteModeChanged" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </ComboBox>
+                <Label name="$parentAutoInviteKeyLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left">
+                    <Size><AbsPoint x="40" y="25" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="217" y="331" /></Anchor></Anchors>
+                </Label>
+                <EditBox name="$parentAutoInviteKeyEditBox" inherits="EA_EditBox_DefaultFrame" font="font_default_text" maxchars="64" taborder="2">
+                    <Size><AbsPoint x="133" y="28" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="258" y="325" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnTextChanged" function="PartyAdWindow.OnAutoInviteKeyChanged" />
+                        <EventHandler event="OnFocusLost" function="PartyAdWindow.OnAutoInviteKeyFocusLost" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </EditBox>
+                <Label name="$parentAutoInviteStatusLabel" inherits="EA_Label_DefaultText" font="font_default_text_small" textalign="left" handleinput="true">
+                    <Size><AbsPoint x="363" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="33" y="362" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Label>
+
+                <!-- Notes and advertising -->
+                <Label name="$parentPreviewLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="leftcenter" wordwrap="false">
+                    <Size><AbsPoint x="230" y="25" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="29" y="414" /></Anchor></Anchors>
+                </Label>
+                <Label name="$parentPreviewNoteStatusLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left" wordwrap="false" handleinput="true">
+                    <Size><AbsPoint x="188" y="25" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="286" y="414" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverPreviewNoteStatus" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndPreviewNoteStatus" />
+                    </EventHandlers>
+                </Label>
+                <Label name="$parentPreviewNoteTextLabel" inherits="EA_Label_DefaultText" font="font_default_text_small" textalign="left" wordwrap="true">
+                    <Size><AbsPoint x="812" y="37" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="29" y="438" /></Anchor></Anchors>
+                </Label>
+                <Label name="$parentAdvertisePreviewLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left" wordwrap="false">
+                    <Size><AbsPoint x="277" y="25" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="29" y="474" /></Anchor></Anchors>
+                </Label>
+                <Label name="$parentAdvertisePreviewTextLabel" inherits="EA_Label_DefaultText" font="font_default_text_small" textalign="left" wordwrap="true">
+                    <Size><AbsPoint x="813" y="40" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="29" y="498" /></Anchor></Anchors>
+                </Label>
+                <Button name="$parentAdvertiseButton" inherits="EA_Button_DefaultResizeable" font="font_default_text" textalign="center">
+                    <Size><AbsPoint x="233" y="40" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="617" y="547" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnAdvertise" />
+                        <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
+                        <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
+                    </EventHandlers>
+                </Button>
+            </Windows>
+        </Window>
+
+        <Window name="PartyAdCopyLinkWindow" inherits="EA_Window_Default" movable="true" layer="popup" savesettings="false" show="false">
+            <Size>
+                <AbsPoint x="560" y="200" />
+            </Size>
+            <Anchors>
+                <Anchor point="center" relativePoint="center">
+                    <AbsPoint x="0" y="-120" />
+                </Anchor>
+            </Anchors>
+            <EventHandlers>
+                <EventHandler event="OnInitialize" function="PartyAd.OnCopyLinkInitialize" />
+                <EventHandler event="OnKeyEscape" function="PartyAd.HideCopyLink" />
+            </EventHandlers>
+            <Windows>
+                <Window name="$parentTitleBar" inherits="EA_TitleBar_Default" />
+                <Button name="$parentClose" inherits="EA_Button_DefaultWindowClose">
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAd.HideCopyLink" />
+                    </EventHandlers>
+                </Button>
+                <Window name="$parentBackground" inherits="EA_Window_DefaultBackgroundFrame">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft"><AbsPoint x="0" y="32" /></Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" />
+                    </Anchors>
+                </Window>
+                <Label name="$parentInstruction" font="font_clear_small" textalign="left" wordwrap="false" mouseovertext="false">
+                    <Size><AbsPoint x="520" y="24" /></Size>
+                    <Anchors><Anchor point="topleft" relativeTo="$parentBackground" relativePoint="topleft"><AbsPoint x="16" y="12" /></Anchor></Anchors>
+                    <Color r="230" g="230" b="230" />
+                </Label>
+                <EditBox name="$parentUrlInput" inherits="EA_EditBox_DefaultFrame_Multiline" maxchars="1000" taborder="1" linecount="2">
+                    <Size><AbsPoint x="520" y="46" /></Size>
+                    <Anchors><Anchor point="topleft" relativeTo="$parentBackground" relativePoint="topleft"><AbsPoint x="16" y="44" /></Anchor></Anchors>
+                    <TextOffset x="6" y="2" />
+                </EditBox>
+                <Button name="$parentCloseButton" inherits="EA_Button_DefaultResizeable" textalign="center">
+                    <Size><AbsPoint x="120" y="40" /></Size>
+                    <Anchors><Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parentBackground"><AbsPoint x="-16" y="-22" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAd.HideCopyLink" />
+                    </EventHandlers>
+                </Button>
+            </Windows>
+        </Window>
+    </Windows>
+</Interface>
