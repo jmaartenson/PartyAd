@@ -1,7 +1,7 @@
 PartyAd = PartyAd or {}
 
 -- Core constants shared across runtime logic and UI.
-PartyAd.VERSION = "0.3.0"
+PartyAd.VERSION = "0.3.1"
 PartyAd.ROLE_TANK = "tank"
 PartyAd.ROLE_HEALER = "healer"
 PartyAd.ROLE_DPS = "dps"
@@ -1337,18 +1337,19 @@ function PartyAd.set_purpose(purpose_text)
     PartyAd.saved.purpose = PartyAd.saved.purpose_custom
 end
 
-function PartyAd.get_purpose()
+function PartyAd.get_purpose(for_note)
     local mode = PartyAd.get_purpose_mode()
-    if mode == PartyAd.PURPOSE_CUSTOM_KEY then
-        return pa_trim(PartyAd.saved.purpose_custom or "")
-    end
-
-    local preset = PartyAd.find_purpose_preset(mode)
+    local preset = mode ~= PartyAd.PURPOSE_CUSTOM_KEY and PartyAd.find_purpose_preset(mode)
     if preset then
-        return pa_format_purpose_preset_text(preset)
+        return for_note and preset.text or pa_format_purpose_preset_text(preset)
     end
 
-    return pa_trim(PartyAd.saved.purpose_custom or "")
+    local custom = PartyAd.saved.purpose_custom or ""
+    if for_note then
+        -- Open Parties shows icon markup literally, including icons pasted into custom text.
+        custom = string.gsub(custom, "<[iI][cC][oO][nN]%d*>", "")
+    end
+    return pa_trim(custom)
 end
 
 function PartyAd.find_purpose_preset(key)
@@ -5081,12 +5082,7 @@ end
 
 -- Output text builders and outgoing commands.
 function PartyAd.build_partynote_text(missing)
-    local purpose = PartyAd.get_purpose()
-    local base = "Party"
-    if purpose ~= "" then
-        base = purpose
-    end
-
+    local base = PartyAd.get_purpose(true)
     local suffix
     if missing.spots == 0 or missing.total == 0 then
         suffix = " - Full!"

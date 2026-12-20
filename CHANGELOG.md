@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.1] - 2026-12-20
+
+- Fixed preset icons showing up as text in `/partynote`.
+
 ## [0.3.0] - 2026-12-20
 
 - Added Finder for players looking for a group and leaders recruiting for one.

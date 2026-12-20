@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ModuleFile xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-<UiMod name="PartyAd" version="0.3.0" date="2026-12-20">
+<UiMod name="PartyAd" version="0.3.1" date="2026-12-20">
     <Author name="Wholdar" email="no@way" />
     <VersionSettings gameVersion="1.4.8" windowsVersion="1.0" savedVariablesVersion="1.0" />
     <Description text="Find a party or recruit for your own. Choose roles and activities, manage your party note and post in LFG." />
