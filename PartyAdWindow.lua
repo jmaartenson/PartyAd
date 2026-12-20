@@ -486,6 +486,7 @@ function PartyAdWindow.Initialize()
         { "TankLabel", L"Tank" },
         { "HealerLabel", L"Healer" },
         { "DpsLabel", L"DPS" },
+        { "CarryLabel", L"Carry" },
         { "PurposePresetLabel", L"Purpose" },
         { "OptionsLabel", L"Recruiting" },
         { "UseSpecCheckLabel", L"Alt-spec check" },
@@ -587,6 +588,7 @@ function PartyAdWindow.RefreshTargets()
             PartyAdWindow.ui.text(PartyAdWindow.name .. "TankValue", tostring(PartyAd.saved.desired_tanks or 0))
             PartyAdWindow.ui.text(PartyAdWindow.name .. "HealerValue", tostring(PartyAd.saved.desired_healers or 0))
             PartyAdWindow.ui.text(PartyAdWindow.name .. "DpsValue", tostring(PartyAd.saved.desired_dps or 0))
+            PartyAdWindow.ui.text(PartyAdWindow.name .. "CarryValue", tostring(PartyAd.saved.desired_carries or 0))
         end
         return
     end
@@ -1190,6 +1192,14 @@ end
 
 function PartyAdWindow.OnPlusDps()
     paw_adjust_target(PartyAd.ROLE_DPS, 1)
+end
+
+function PartyAdWindow.OnMinusCarry()
+    paw_adjust_target("carry", -1)
+end
+
+function PartyAdWindow.OnPlusCarry()
+    paw_adjust_target("carry", 1)
 end
 
 -- Action button handlers.

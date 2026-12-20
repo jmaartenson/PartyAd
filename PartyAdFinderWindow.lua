@@ -387,7 +387,9 @@ local function paw_groups()
             if players then
                 paw_player(slot, row)
             else
-                ui.text(slot .. "Title", ui.activity(row.activity), inactive and ui.dim or ui.ink)
+                local label = ui.activity(row.activity)
+                if row.needs.carry then label = ui.fit(slot .. "Title", "Carry - " .. label, 211) end
+                ui.text(slot .. "Title", label, inactive and ui.dim or row.needs.carry and ui.gold or ui.ink)
                 ui.text(
                     slot .. "Name",
                     ui.fit(slot .. "Name", row.name, 125),
@@ -446,6 +448,8 @@ local function paw_review()
             local offered = ""
             if mine then
                 offered = "You"
+            elseif role == "C" then
+                offered = "Any role"
             elseif row.roles and #row.roles == 3 then
                 offered = "Any role"
             elseif row.roles and #row.roles == 2 then

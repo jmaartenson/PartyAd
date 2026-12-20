@@ -296,8 +296,8 @@
                     <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="236" y="146" /></Anchor></Anchors>
                 </Label>
                 <Label name="$parentTankLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="leftcenter" wordwrap="false">
-                    <Size><AbsPoint x="103" y="26" /></Size>
-                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="35" y="177" /></Anchor></Anchors>
+                    <Size><AbsPoint x="75" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="66" y="177" /></Anchor></Anchors>
                 </Label>
                 <Button name="$parentTankMinusButton" inherits="EA_Button_DefaultMinus">
                     <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="145" y="181" /></Anchor></Anchors>
@@ -320,8 +320,8 @@
                     <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="243" y="177" /></Anchor></Anchors>
                 </Label>
                 <Label name="$parentHealerLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="leftcenter" wordwrap="false">
-                    <Size><AbsPoint x="103" y="26" /></Size>
-                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="35" y="218" /></Anchor></Anchors>
+                    <Size><AbsPoint x="75" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="66" y="218" /></Anchor></Anchors>
                 </Label>
                 <Button name="$parentHealerMinusButton" inherits="EA_Button_DefaultMinus">
                     <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="145" y="222" /></Anchor></Anchors>
@@ -344,8 +344,8 @@
                     <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="243" y="218" /></Anchor></Anchors>
                 </Label>
                 <Label name="$parentDpsLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="leftcenter" wordwrap="false">
-                    <Size><AbsPoint x="103" y="26" /></Size>
-                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="35" y="259" /></Anchor></Anchors>
+                    <Size><AbsPoint x="75" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="66" y="259" /></Anchor></Anchors>
                 </Label>
                 <Button name="$parentDpsMinusButton" inherits="EA_Button_DefaultMinus">
                     <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="145" y="263" /></Anchor></Anchors>
@@ -367,9 +367,33 @@
                     <Size><AbsPoint x="73" y="26" /></Size>
                     <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="243" y="259" /></Anchor></Anchors>
                 </Label>
+                <Label name="$parentCarryLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="leftcenter" wordwrap="false">
+                    <Size><AbsPoint x="75" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="66" y="300" /></Anchor></Anchors>
+                </Label>
+                <Button name="$parentCarryMinusButton" inherits="EA_Button_DefaultMinus">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="145" y="304" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnMinusCarry" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentCarryValue" inherits="EA_Label_DefaultText" layer="default" handleinput="false" font="font_default_text" textalign="center" wordwrap="false">
+                    <Size><AbsPoint x="42" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="165" y="300" /></Anchor></Anchors>
+                </Label>
+                <Button name="$parentCarryPlusButton" inherits="EA_Button_DefaultPlus">
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="209" y="304" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnLButtonUp" function="PartyAdWindow.OnPlusCarry" />
+                    </EventHandlers>
+                </Button>
+                <Label name="$parentCarryCurrentValue" inherits="EA_Label_DefaultText" font="font_default_text" textalign="center" wordwrap="false">
+                    <Size><AbsPoint x="73" y="26" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="243" y="300" /></Anchor></Anchors>
+                </Label>
                 <Label name="$parentSelfRoleLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left" wordwrap="false" handleinput="true">
                     <Size><AbsPoint x="100" y="26" /></Size>
-                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="31" y="318" /></Anchor></Anchors>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="31" y="355" /></Anchor></Anchors>
                     <EventHandlers>
                         <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />
                         <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
@@ -377,7 +401,7 @@
                 </Label>
                 <ComboBox name="$parentSelfRoleComboBox" inherits="PartyAd_SelfRoleComboBoxTemplate">
                     <Size><AbsPoint x="252" y="28" /></Size>
-                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="140" y="313" /></Anchor></Anchors>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="140" y="350" /></Anchor></Anchors>
                     <EventHandlers>
                         <EventHandler event="OnSelChanged" function="PartyAdWindow.OnSelChangedSelfRole" />
                         <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverUiTooltip" />

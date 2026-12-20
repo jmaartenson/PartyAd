@@ -210,6 +210,7 @@ function D.fit(roles, needs, preferred)
             return role
         end
     end
+    if (needs.carry or 0) > 0 then return "C" end
 end
 function D.match(row)
     local s = PartyAd.saved
@@ -438,7 +439,7 @@ function F.discovered()
             row.role = row.match or row.roles:sub(1, 1)
             row.source, row.candidate, row.rr = "Finder", nil, nil
             row.pending = D.pending[row.key] ~= nil
-            row.priority = row.match and (planned and 0 or 1) or same_run and 2 or 3
+            row.priority = row.match and (planned and 0 or row.match == "C" and 1.5 or 1) or same_run and 2 or 3
             people[#people + 1] = row
         end
     end

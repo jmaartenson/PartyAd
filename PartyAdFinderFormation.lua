@@ -3,22 +3,24 @@
 local F = PartyAd.finder
 local D, P = F.directory, F.protocol
 local cache = {}
-local weights = { T = 49, H = 7, D = 1 }
-local order = { T = 1, H = 2, D = 3 }
+local weights = { T = 49, H = 7, D = 1, C = 343 }
+local order = { T = 1, H = 2, D = 3, C = 4 }
 
 -- A state records the number of seats filled for each role. Iterate occupied
 -- counts backwards so a flexible character cannot occupy two slots in one pass.
 local function pa_offer(states, layers, person, index, target)
+    -- Carry is a fallback seat for any volunteer. Keep the actual offer unchanged.
+    local roles = target.C > 0 and person.roles .. "C" or person.roles
     for filled = 5, 1, -1 do
         local layer = layers[filled]
         for i = 1, #layer do
             local prev = states[layer[i]]
-            for rank = 1, #person.roles do
-                local role = person.roles:sub(rank, rank)
+            for rank = 1, #roles do
+                local role = roles:sub(rank, rank)
                 if prev[role] < target[role] then
                     local key = layer[i] + weights[role]
                     local old = states[key]
-                    local cost = prev.cost + rank - 1
+                    local cost = prev.cost + (role == "C" and 16 or rank - 1)
                     if not old or old.cost >= cost then
                         local tie = prev.tie .. string.char(index, order[role])
                         if not old or cost < old.cost or tie < old.tie then
@@ -30,6 +32,7 @@ local function pa_offer(states, layers, person, index, target)
                                 T = prev.T,
                                 H = prev.H,
                                 D = prev.D,
+                                C = prev.C,
                                 cost = cost,
                                 tie = tie,
                                 person = person,
@@ -49,7 +52,7 @@ local function pa_better(a, b)
     if not b then
         return true
     end
-    local an, bn = a.T + a.H + a.D, b.T + b.H + b.D
+    local an, bn = a.T + a.H + a.D + a.C, b.T + b.H + b.D + b.C
     if an ~= bn then
         return an > bn
     end
@@ -84,9 +87,9 @@ function F.review(activity, force)
     local now = F.now()
     D.check(now)
     local s = PartyAd.saved
-    local target = { T = s.desired_tanks, H = s.desired_healers, D = s.desired_dps }
+    local target = { T = s.desired_tanks, H = s.desired_healers, D = s.desired_dps, C = s.desired_carries or 0 }
     local manual = not s.use_detected_roles_for_needs
-    local stamp = target.T .. target.H .. target.D .. (manual and "m" or "d") .. s.finder_roles
+    local stamp = target.T .. target.H .. target.D .. target.C .. (manual and "m" or "d") .. s.finder_roles
     local prior = cache[activity]
     if not force and prior and prior.version == D.version and prior.stamp == stamp then
         return prior
@@ -110,7 +113,7 @@ function F.review(activity, force)
         return result
     end
     cache[activity] = result
-    if target.T + target.H + target.D ~= (manual and 5 or 6) then
+    if target.T + target.H + target.D + target.C ~= (manual and 5 or 6) then
         result.reason = manual and "Set five openings in Recruit." or "Set six party targets in Recruit."
         return result
     end
@@ -146,12 +149,12 @@ function F.review(activity, force)
     local best, chosen
     for rank = 1, #s.finder_roles do
         local own = s.finder_roles:sub(rank, rank)
-        local limit = { T = target.T, H = target.H, D = target.D }
+        local limit = { T = target.T, H = target.H, D = target.D, C = target.C }
         if manual then
             limit[own] = limit[own] + 1
         end
         if limit[own] >= 1 then
-            local root = { T = 0, H = 0, D = 0, cost = rank - 1, tie = string.char(rank), person = player, role = own }
+            local root = { T = 0, H = 0, D = 0, C = 0, cost = rank - 1, tie = string.char(rank), person = player, role = own }
             root[own] = 1
             local states = { [weights[own]] = root }
             local layers = { { weights[own] }, {}, {}, {}, {}, {} }
@@ -176,7 +179,8 @@ function F.review(activity, force)
         return result
     end
     result.missing = { tank = chosen.T - best.T, healer = chosen.H - best.H, dps = chosen.D - best.D }
-    result.ready = best.T + best.H + best.D == 6
+    result.missing.carry = chosen.C - best.C
+    result.ready = best.T + best.H + best.D + best.C == 6
     if not result.ready then
         result.reason = "Need " .. PartyAd.format_need_text(result.missing) .. "."
     end

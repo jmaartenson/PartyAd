@@ -101,7 +101,7 @@ local function pa_reminder(n)
 end
 
 -- Chat and tooltips share the same role preference and activity order.
-F.role_names = { T = "Tank", H = "Healer", D = "DPS" }
+F.role_names = { T = "Tank", H = "Healer", D = "DPS", C = "Carry" }
 function F.role_text(roles)
     local names = {}
     for letter in (roles or ""):gmatch("[THD]") do
@@ -128,11 +128,12 @@ local function pa_recruit_summary(activity, size, needs, listed)
     if size >= 6 then
         return group .. " - Full"
     end
-    if needs.tank + needs.healer + needs.dps == 0 then
+    if needs.tank + needs.healer + needs.dps + (needs.carry or 0) == 0 then
         return group .. " - No open roles"
     end
     local roles = PartyAd.format_need_text(needs):gsub(" / ", ", "):gsub("dps", "DPS")
-    return (listed and "LFM for " or "Recruiting for ") .. group .. " - Need " .. roles
+    local joiner = (needs.carry or 0) > 0 and " - " or " - Need "
+    return (listed and "LFM for " or "Recruiting for ") .. group .. joiner .. roles
 end
 
 local function pa_manual_notice(first)
@@ -449,6 +450,10 @@ function PartyAd.OnFinderLoaded()
     PartyAd.OnFinderRoster()
 end
 
+local function pa_withdraw()
+    withdraw = { body = "PA1 END " .. session.id .. "." .. (session.rev + 1), until_time = F.now() + 6 }
+end
+
 -- Terminal state is local even if the channel vanished or END cannot be sent.
 local function pa_finish(reason, send)
     local was_active = session ~= nil
@@ -456,7 +461,7 @@ local function pa_finish(reason, send)
     local activity = was_leading and PartyAd.find_purpose_preset(view.activity).text
     local restore = PartyAd.finder_local_role or PartyAd.finder_manual_targets
     if send and session and session.rev > 0 and pa_state().connected then
-        withdraw = { body = "PA1 END " .. session.id .. "." .. (session.rev + 1), until_time = F.now() + 6 }
+        pa_withdraw()
     end
     session, plan_due, roster_due, loading = nil, nil, nil, false
     R.previous = nil
@@ -831,7 +836,8 @@ function F.on_offer(row, old)
             and (not next_match or now >= next_match)
         then
             next_match = now + 60
-            pa_notice(PartyAd.find_purpose_preset(row.activity).text .. " needs your role. Open Finder.")
+            local match = row.match == "C" and " has a carry spot." or " needs your role."
+            pa_notice(PartyAd.find_purpose_preset(row.activity).text .. match .. " Open Finder.")
         end
     elseif
         not view.full
@@ -899,6 +905,16 @@ local function pa_dispatch(now, renew)
         view.size, view.full = 6 - needs.spots, needs.spots == 0
         view.paused = not view.full and needs.total == 0
         session.needs = needs
+        -- Clients through 0.3.1 ignore carry offers. Retire the last readable
+        -- listing before switching, using the existing paced withdrawal queue.
+        if needs.carry and session.rev > 0 and not session.sent_carry then
+            pa_withdraw()
+            session.id, session.rev, session.due = P.next_id(), 0, now + 1
+            session.awaiting, session.echo_due, session.last_offer, session.renew = nil, nil, nil, nil
+            view.own, view.pending, view.confirmed = nil, true, false
+            F.changed()
+            return
+        end
     elseif not F.solo() then
         pa_finish("You joined a group.", true)
         return
@@ -934,6 +950,7 @@ local function pa_dispatch(now, renew)
         return
     end
     session.rev, session.awaiting, session.echo_due = session.rev + 1, body, now + 8
+    session.sent_carry = view.mode == "leading" and session.needs.carry ~= nil
     session.last_offer, session.renew, session.blocked = prefix, nil, nil
     session.retry = nil
     if changed then

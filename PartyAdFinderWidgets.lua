@@ -34,6 +34,9 @@ function ui.wide(value)
 end
 
 function ui.role_color(letter)
+    if letter == "C" then
+        return ui.gold
+    end
     if letter == "H" then
         return ui.green
     end
@@ -98,7 +101,15 @@ function ui.needs(needs, openings)
             total = total + n
         end
     end
+    local carry = needs.carry or 0
+    if carry > 0 then
+        local label = openings and (carry == 1 and "Carry" or carry .. " Carry")
+            or carry .. (carry == 1 and " carry spot" or " carry spots") .. " (any role)"
+        items[#items + 1] = label
+        total = total + carry
+    end
     if openings and total > openings then
+        if carry > 0 then return openings == 1 and "Carry" or openings .. " spots" end
         if openings == 1 then
             return #items == 3 and "Any role" or table.concat(items, " / ")
         end

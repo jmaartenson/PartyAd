@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.2] - 2026-12-20
+
+- Added Carry spots for players who can join regardless of role.
+- Fixed LFG chat picking up invitations and role requests with a rank attached.
+
 ## [0.3.1] - 2026-12-20
 
 - Fixed preset icons showing up as text in `/partynote`.

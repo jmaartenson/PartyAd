@@ -51,11 +51,23 @@ function R.prune_roles()
     end
 end
 
+function R.can_assign_carry(key)
+    if key == D.key(GameData.Player.name) then return false end
+    local remaining = PartyAd.saved.desired_carries or 0
+    if PartyAd.party_roles then
+        for _, assigned in pairs(PartyAd.party_roles) do
+            if assigned == "carry" then remaining = remaining - 1 end
+        end
+    end
+    return remaining > 0
+end
+
 function R.set_role(key, role)
     if R.role_lock() or not pa_has_member(PartyAd.get_party_members(), key) then
         return
     end
     local roles = PartyAd.party_roles or {}
+    if role == "carry" and not R.can_assign_carry(key) then return end
     if role == "auto" then
         -- Auto can temporarily replace an explicit Your role selection.
         if
@@ -113,7 +125,7 @@ end
 -- Maintain remaining requests separately from the leader's saved targets.
 -- An explicit edit supersedes any automatic reopening for the edited role.
 local function pa_has_requests(m)
-    return m.tank + m.healer + m.dps > 0
+    return m.tank + m.healer + m.dps + m.carry > 0
 end
 
 local function pa_clear_questions(m)
@@ -126,7 +138,6 @@ local function pa_clear_questions(m)
     end
 end
 
-local REQUEST_FIELDS = { tank = "desired_tanks", healer = "desired_healers", dps = "desired_dps" }
 function R.requests(edited)
     local s = PartyAd.saved
     if s.use_detected_roles_for_needs then
@@ -142,15 +153,18 @@ function R.requests(edited)
             tank = s.desired_tanks,
             healer = s.desired_healers,
             dps = s.desired_dps,
+            carry = s.desired_carries or 0,
+            carry_total = s.desired_carries or 0,
         }
         PartyAd.finder_manual_targets = m
     elseif edited then
         m.revision = m.revision + 1
-        for role, field in pairs(REQUEST_FIELDS) do
+        for role, field in pairs(PartyAd.target_fields) do
             if edited == role or edited == "targets" then
                 local value = s[field]
                 if value ~= m[role] then
                     m[role] = value
+                    if role == "carry" then m.carry_total = value end
                     for i = #m.members, 1, -1 do
                         if m.members[i].role == role then
                             table.remove(m.members, i)

@@ -5,7 +5,14 @@ local ui = W.ui
 local b = W.name
 local PAGE_SIZE, CHAT_SIZE = 5, 3
 local state = { page = 1, pages = 1, rows = {}, count = 0 }
-local counters = { "Tank", "Healer", "Dps" }
+local counters = { "Tank", "Healer", "Dps", "Carry" }
+-- The same colours mark roles in the party, Discovered and Finder.
+local role_style = {
+    Tank   = { icon = 22724, tint = { 22, 30, 42 }, edge = { 78, 126, 174 } },
+    Healer = { icon = 22706, tint = { 20, 33, 30 }, edge = { 79, 150, 112 } },
+    Dps    = { icon = 22657, tint = { 36, 26, 27 }, edge = { 181, 95, 74 } },
+    Carry  = { icon = 49,    tint = { 37, 33, 26 }, edge = { 194, 149, 74 } },
+}
 local paw_refresh_assignments
 
 -- Actions are bound to a visible candidate and revalidated by Finder.
@@ -110,7 +117,7 @@ local function paw_chat_row(index, y)
 end
 -- Show party shares the candidate pane. Create its six rows only on first use.
 local roster = b .. "Roster"
-local role_choices = { "auto", "tank", "healer", "dps" }
+local role_choices = { "auto", "tank", "healer", "dps", "carry" }
 local function paw_role_menu(index)
     local row = W.roster_rows and W.roster_rows[index]
     local menu = EA_Window_ContextMenu
@@ -121,12 +128,14 @@ local function paw_role_menu(index)
     menu.CreateContextMenu(roster .. index .. "Assigned")
     for _, choice in ipairs(role_choices) do
         local role = choice
-        local text = ui.roles[PartyAd.finder.protocol.letter[role]] or "Auto"
-        menu.AddMenuItem(ui.wide(text), function()
-            if W.roster_rows then
-                PartyAd.finder.party.set_role(key, role)
-            end
-        end, role == (row.assigned or "auto"), true)
+        if role ~= "carry" or PartyAd.finder.party.can_assign_carry(key) then
+            local text = ui.roles[PartyAd.finder.protocol.letter[role]] or "Auto"
+            menu.AddMenuItem(ui.wide(text), function()
+                if W.roster_rows then
+                    PartyAd.finder.party.set_role(key, role)
+                end
+            end, role == (row.assigned or "auto"), true)
+        end
     end
     menu.Finalize()
 end
@@ -505,7 +514,7 @@ end
 
 -- Use the two lines below the role counts for one question at a time.
 -- Confirmed members become name links so the leader can correct a choice.
-local role_keys = { "T", "H", "D" }
+local role_keys = { "T", "H", "D", "C" }
 local function paw_assign(letter)
     local entry = state.question
     state.correcting = nil
@@ -514,23 +523,23 @@ local function paw_assign(letter)
     end
 end
 local function paw_build_assignments()
-    ui.image(b, "JoinIcon", 30, 310, 26)
-    local name = ui.label(b, "JoinName", 63, 313, 155, "", ui.gold, ui.font, "leftcenter")
+    ui.image(b, "JoinIcon", 30, 338, 26)
+    local name = ui.label(b, "JoinName", 63, 339, 155, "", ui.gold, ui.font, "leftcenter")
     ui.bind(name, nil, function()
         return state.question and state.question.name
     end)
-    local offer = ui.label(b, "JoinOffer", 219, 313, 179, "", ui.muted, ui.small, "rightcenter")
+    local offer = ui.label(b, "JoinOffer", 219, 339, 179, "", ui.muted, ui.small, "rightcenter")
     ui.bind(offer, nil, function()
         local roles = state.question and state.question.roles
         return roles and ui.role_hint(roles)
     end)
     for i, letter in ipairs(role_keys) do
         local key = letter
-        ui.link(b, "Join" .. key, 24 + (i - 1) * 94, 356, 94, ui.roles[key], function()
+        ui.link(b, "Join" .. key, 24 + (i - 1) * 75, 368, 75, ui.roles[key], function()
             paw_assign(key)
-        end, "Count this player in this role.")
+        end, key == "C" and "Count this player as a carry." or "Count this player in this role.")
     end
-    ui.link(b, "JoinSkip", 306, 356, 90, "Skip", function()
+    ui.link(b, "JoinSkip", 324, 368, 74, "Skip", function()
         if state.correcting then
             state.correcting = nil
             paw_refresh_assignments(true)
@@ -542,7 +551,7 @@ local function paw_build_assignments()
     end)
     for i = 1, 5 do
         local index = i
-        ui.link(b, "Counted" .. i, 26 + (i - 1) * 74, 358, 74, "", function()
+        ui.link(b, "Counted" .. i, 26 + (i - 1) * 74, 368, 74, "", function()
             state.correcting = state.assigned[index]
             paw_refresh_assignments(true)
         end, function()
@@ -587,7 +596,15 @@ paw_refresh_assignments = function(force)
     local prompt = question ~= nil
     ui.show(b .. "SelfRoleComboBox", not prompt)
     ui.show(b .. "SelfRoleLabel", not prompt)
-    ui.show(b .. "Explain", not prompt and count == 0)
+    -- Leave room below Your role only when the leader can revise manual assignments.
+    local counted = count > 0
+    if state.counted ~= counted and (state.counted or counted) then
+        WindowClearAnchors(b .. "SelfRoleLabel")
+        WindowClearAnchors(b .. "SelfRoleComboBox")
+        WindowAddAnchor(b .. "SelfRoleLabel", "topleft", b .. "Body", "topleft", 31, counted and 342 or 355)
+        WindowAddAnchor(b .. "SelfRoleComboBox", "topleft", b .. "Body", "topleft", 140, counted and 337 or 350)
+    end
+    state.counted = counted
     ui.show(b .. "JoinIcon", prompt)
     ui.show(b .. "JoinName", prompt)
     ui.show(b .. "JoinOffer", prompt)
@@ -606,7 +623,7 @@ paw_refresh_assignments = function(force)
     end
     for _, letter in ipairs(role_keys) do
         local name = b .. "Join" .. letter
-        local show = prompt and m[PartyAd.finder.protocol.role[letter]] > 0
+        local show = prompt and (m[PartyAd.finder.protocol.role[letter]] or 0) > 0
         ui.show(name, show)
         if show then
             local match = question.roles and question.roles:find(letter, 1, true)
@@ -739,11 +756,6 @@ function W.RefreshRecruit()
     ui.action(b .. "List", label, disabled, proposal or purpose .. "/" .. label)
     W.RefreshRecruitAction()
     ui.text(b .. "Feedback", question, ui.muted)
-    ui.text(
-        b .. "Explain",
-        PartyAd.saved.use_detected_roles_for_needs and "Role targets include you." or "Enter the roles you still need.",
-        ui.muted
-    )
     W.RefreshDiscovered()
 end
 
@@ -766,7 +778,7 @@ function W.BuildRecruit()
     end
     ui.bind(b .. "Progress", nil, privacy_hint)
     ui.bind(b .. "Privacy", nil, privacy_hint)
-    ui.label(b, "RoleHead", 34, 146, 100, "Role", ui.muted, ui.small, "leftcenter")
+    ui.label(b, "RoleHead", 35, 146, 100, "Role", ui.muted, ui.small, "leftcenter")
     ui.label(b, "GoalHead", 138, 146, 99, "Target", ui.muted, ui.small, "center")
     ui.label(b, "NeedHead", 326, 146, 66, "Need", ui.muted, ui.small, "center")
     ui.bind(b .. "GoalHead", nil, function()
@@ -777,10 +789,22 @@ function W.BuildRecruit()
     ui.bind(b .. "NeedHead", nil, "The roles shown in your party note, LFG ad and Finder listing.")
     for i, role in ipairs(counters) do
         local y = 171 + (i - 1) * 41
-        ui.fill(b, role .. "Shade", 26, y, 372, 38, 23, 26, 32)
+        local style = role_style[role]
+        ui.fill(b, role .. "Shade", 26, y, 372, 36, unpack(style.tint))
+        ui.fill(b, role .. "Accent", 26, y, 3, 36, unpack(style.edge))
+        ui.image(b, role .. "RoleIcon", 35, y + 6, 24, style.icon)
         ui.label(b, role .. "Need", 328, y + 6, 63, "", ui.ink, ui.font, "center")
     end
-    ui.label(b, "Explain", 32, 362, 363, "", ui.muted, ui.small)
+    local carry_tip = "A spot for someone you can carry. Any role can join."
+    ui.bind(b .. "CarryLabel", nil, carry_tip)
+    ui.bind(b .. "CarryRoleIcon", nil, carry_tip, false, b .. "CarryLabel")
+    ui.bind(b .. "CarryPlusButton", nil, function()
+        local manual = PartyAd.finder_manual_targets
+        local total = manual and (manual.tank + manual.healer + manual.dps + manual.carry) or PartyAd.target_count()
+        local cap = PartyAd.saved.use_detected_roles_for_needs and 6 or math.max(0, 5 - GetNumGroupmates())
+        if total >= cap then return "Lower a role target to make room for a carry." end
+        return carry_tip
+    end)
     ui.label(b, "Visibility", 441, 53, 406, "", ui.ink, ui.font)
     ui.bind(b .. "Visibility", nil, function()
         local status = PartyAd.finder.status()
@@ -829,7 +853,7 @@ function W.BuildRecruit()
     end
     LabelSetTextColor(b .. "CurrentColumnLabel", ui.muted[1], ui.muted[2], ui.muted[3])
     for _, role in ipairs(counters) do
-        LabelSetTextColor(b .. role .. "Label", 223, 227, 234)
+        LabelSetTextColor(b .. role .. "Label", unpack(ui.role_color(role:sub(1, 1))))
         LabelSetTextColor(b .. role .. "Value", 223, 227, 234)
         LabelSetTextColor(b .. role .. "CurrentValue", 223, 227, 234)
     end

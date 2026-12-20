@@ -87,7 +87,7 @@ function PartyAd.print_help()
     PartyAd.print("/partyad finder [on|off|retry|stop|who], /partyad compact")
     PartyAd.print("/partyad who lists Finder channel members in chat.")
     PartyAd.print("/partyad update note, /partyad advertise, /partyad clear note, /partyad autonote <on|off|toggle>")
-    PartyAd.print("/partyad targets <t> <h> <d>, /partyad purpose <text>, /partyad purposepreset <name|custom>")
+    PartyAd.print("/partyad targets <t> <h> <d> [carry], /partyad purpose <text>, /partyad purposepreset <name|custom>")
     PartyAd.print("/partyad altspec <on|off|toggle>, /partyad lfgscan <on|off|toggle>")
     PartyAd.print("/partyad detectedroles <on|off|toggle>, /partyad yourrole <auto|tank|healer|dps>, /partyad status")
 end
@@ -98,7 +98,9 @@ function PartyAd.print_status()
         PartyAd.print("Finder: "..c.state.." / "..PartyAd.finder.status().mode..(c.reason and " - "..c.reason or ""))
     end
     local missing, counts = PartyAd.get_missing_counts()
-    PartyAd.print("Targets: " .. tostring(PartyAd.saved.desired_tanks) .. "T/" .. tostring(PartyAd.saved.desired_healers) .. "H/" .. tostring(PartyAd.saved.desired_dps) .. "D")
+    local carry = PartyAd.saved.desired_carries or 0
+    PartyAd.print("Targets: " .. PartyAd.saved.desired_tanks .. "T/" .. PartyAd.saved.desired_healers .. "H/" ..
+        PartyAd.saved.desired_dps .. "D" .. (carry > 0 and "/" .. carry .. " Carry" or ""))
     PartyAd.print("Purpose preset: " .. PartyAd.get_purpose_mode())
     pa_print_purpose_status()
     PartyAd.print("Auto-update note: " .. tostring(PartyAd.saved.use_auto_partynote == true))
@@ -157,13 +159,14 @@ end
 
 local function pa_handle_targets(args)
     if #args < 4 then
-        PartyAd.print("Usage: /partyad targets <tanks> <healers> <dps>")
+        PartyAd.print("Usage: /partyad targets <tanks> <healers> <dps> [carry]")
         return
     end
 
     PartyAd.saved.desired_tanks = tonumber(args[2]) or 0
     PartyAd.saved.desired_healers = tonumber(args[3]) or 0
     PartyAd.saved.desired_dps = tonumber(args[4]) or 0
+    PartyAd.saved.desired_carries = tonumber(args[5]) or 0
     PartyAd.normalize_targets()
     if PartyAd.finder then PartyAd.finder.settings_changed("targets") end
     PartyAd.refresh_window()

@@ -325,7 +325,7 @@ local function paw_compact_group(s)
     ui.set_icon(m .. "Privacy", icon, icon == 370 and 64 or 32)
     ui.text(m .. "PartySize", size .. "/6", ui.gold)
     local full = size == 6
-    local open = not full and (needs.tank + needs.healer + needs.dps) > 0
+    local open = not full and (needs.tank + needs.healer + needs.dps + (needs.carry or 0)) > 0
     local purpose = manual and paw_purpose() or ui.activity(s.activity)
     ui.text(m .. "Mode", open and "LFM" or "Group", open and ui.blue or ui.muted)
     ui.text(m .. "Title", ui.fit(m .. "Title", purpose, 163), ui.gold)

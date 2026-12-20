@@ -49,8 +49,8 @@ local careers = {
 local order = " IB KOT SM RP WP AM ENG BW SW WL SL WH "
 local code_by_line, by_code, by_key, catalog = {}, {}, {}, {}
 local realm, initialized
-P.role = { T = "tank", H = "healer", D = "dps" }
-P.letter = { tank = "T", healer = "H", dps = "D" }
+P.role = { T = "tank", H = "healer", D = "dps", C = "carry" }
+P.letter = { tank = "T", healer = "H", dps = "D", carry = "C" }
 P.max_bytes = 64
 
 -- Build once the realm and career table exist. Login can precede player data.
@@ -190,18 +190,26 @@ function P.decode(body)
         end
     else
         local count = fields[5]:match("^([1-6])/6$")
-        local t, h, d = fields[6]:match("^([0-5])T([0-5])H([0-5])D$")
+        local t, h, d, c = fields[6]:match("^([0-5])T([0-5])H([0-5])D(.*)$")
         row.size, row.activity = tonumber(count), by_code[fields[4]]
         if not row.size or not row.activity or not t then
             return
         end
         local free = 6 - row.size
         t, h, d = tonumber(t), tonumber(h), tonumber(d)
+        -- Only group offers can include a carry count. Zero keeps a filled
+        -- carry run identifiable until someone leaves.
+        if c ~= "" then
+            c = tonumber(c:match("^([0-5])C$"))
+            if not c or c > free then return end
+        else
+            c = nil
+        end
         if math.max(t, h, d) > free then
             return
         end
-        row.needs = { tank = t, healer = h, dps = d }
-        row.openings = math.min(free, t + h + d)
+        row.needs = { tank = t, healer = h, dps = d, carry = c }
+        row.openings = math.min(free, t + h + d + (c or 0))
     end
     return row
 end
@@ -278,4 +286,5 @@ function P.offer(kind, activity, size, needs)
         .. "H"
         .. math.min(free, needs.dps)
         .. "D"
+        .. (needs.carry and math.min(free, needs.carry) .. "C" or "")
 end
