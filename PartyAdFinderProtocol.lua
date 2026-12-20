@@ -197,13 +197,39 @@ function P.decode(body)
         end
         local free = 6 - row.size
         t, h, d = tonumber(t), tonumber(h), tonumber(d)
-        if math.max(t, h, d) > free or (t + h + d == 0 and free > 0) then
+        if math.max(t, h, d) > free then
             return
         end
         row.needs = { tank = t, healer = h, dps = d }
         row.openings = math.min(free, t + h + d)
     end
     return row
+end
+
+-- Order fresh listings independently of revisions. Z marks a rolling
+-- per-character serial and keeps the original six-byte PA1 field.
+local ID_SPACE = 1048576
+function P.next_id()
+    local s = PartyAd.saved
+    local n = tonumber(s.finder_serial)
+    if not n or n < 0 or n >= ID_SPACE or n ~= math.floor(n) then
+        n = F.now()
+        local name = F.directory.self
+        for i = 1, #name do
+            n = (n * 31 + name:byte(i)) % ID_SPACE
+        end
+    end
+    s.finder_serial = (n + 1) % ID_SPACE
+    return string.format("Z%05X", s.finder_serial)
+end
+
+function P.serial(id)
+    local suffix = id:match("^Z(%x%x%x%x%x)$")
+    return suffix and tonumber(suffix, 16)
+end
+
+function P.older(a, b)
+    return a and b and (a - b) % ID_SPACE >= ID_SPACE / 2
 end
 
 -- Known prefix includes the sender's previous validated offer and listing ID.

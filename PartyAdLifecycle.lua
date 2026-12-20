@@ -17,7 +17,19 @@ local function pa_window_is_showing()
     return false
 end
 
+-- A recruiting session belongs to the open PartyAd views, independently of
+-- Finder listings. The standalone Recruit shell has no other views.
+function PartyAd.recruit_tools_active()
+    if PartyAdWindow and PartyAdWindow.EnterRecruit then
+        return PartyAd.recruit_state == "active"
+    end
+    return pa_window_is_showing()
+end
+
 function PartyAd.refresh_window()
+    if PartyAdWindow and PartyAdWindow.RefreshRecruitTools then
+        PartyAdWindow.RefreshRecruitTools()
+    end
     if not pa_window_is_showing() then
         return
     end
@@ -59,7 +71,7 @@ local PA_NOTE_SETTLE_SECONDS = 0.5
 local PA_NOTE_REPLY_TIMEOUT_SECONDS = 5
 
 local function pa_auto_note_enabled()
-    return PartyAd.saved.use_auto_partynote and pa_window_is_showing()
+    return PartyAd.saved.use_auto_partynote and PartyAd.recruit_tools_active()
 end
 
 local function pa_can_update_note()
@@ -72,9 +84,32 @@ local function pa_can_update_note()
     return type(others) == "number" and others > 0 and others < PartyAd.PARTY_SIZE
 end
 
+-- The Recruit frame already runs its own clock. Elsewhere only a pending
+-- roster check needs an update handler, including when Finder is disabled.
+local pa_note_clock
+local function pa_sync_note_clock(background)
+    local event = background and PartyAd.pending_auto_partynote and SystemData.Events.UPDATE_PROCESSED
+    if event and not pa_note_clock then
+        RegisterEventHandler(event, "PartyAd.OnBackgroundNote")
+        pa_note_clock = event
+    elseif not event and pa_note_clock then
+        UnregisterEventHandler(pa_note_clock, "PartyAd.OnBackgroundNote")
+        pa_note_clock = nil
+    end
+end
+
+function PartyAd.OnBackgroundNote()
+    if not PartyAd.pending_auto_partynote or pa_window_is_showing() then
+        pa_sync_note_clock(false)
+        return
+    end
+    PartyAd.process_auto_partynote(SystemData.UpdateProcessed.Time)
+end
+
 function PartyAd.cancel_auto_partynote()
     local pending = PartyAd.pending_auto_partynote
     PartyAd.pending_auto_partynote = nil
+    pa_sync_note_clock(false)
     if pending and pending.event then
         UnregisterEventHandler(pending.event, "PartyAd.OnOpenPartyUpdated")
     end
@@ -95,7 +130,10 @@ local function pa_check_note_roster()
         PartyAd.cancel_auto_partynote()
     elseif changed then
         PartyAd.cancel_auto_partynote()
-        PartyAd.pending_auto_partynote = { remaining = PA_NOTE_SETTLE_SECONDS }
+        -- Allow the two-second Finder roster check to reopen assigned
+        -- vacancies before comparing the leader's live note.
+        PartyAd.pending_auto_partynote = { remaining = PartyAd.finder_manual_targets and 3 or PA_NOTE_SETTLE_SECONDS }
+        pa_sync_note_clock(not pa_window_is_showing())
     end
 end
 
@@ -136,6 +174,7 @@ local function pa_sync_auto_note()
         return
     end
     PartyAd.pending_auto_partynote = { event = event, remaining = PA_NOTE_REPLY_TIMEOUT_SECONDS }
+    pa_sync_note_clock(not pa_window_is_showing())
     RegisterEventHandler(event, "PartyAd.OnOpenPartyUpdated")
     if not pcall(SendOpenPartySearchRequest, request) then
         PartyAd.cancel_auto_partynote()
@@ -160,8 +199,18 @@ end
 
 -- Party event dispatch.
 function PartyAd.OnPartyUpdated()
+    if PartyAd.party_roles then
+        PartyAd.finder.party.prune_roles()
+        if not pa_window_is_showing() then
+            if not PartyAd.party_roles then PartyAd.unregister_runtime_events(true) end
+            if not PartyAd.recruit_state then return end
+        end
+    end
     pa_check_note_roster()
     PartyAd.sync_auto_inviter()
+    if PartyAd.finder and PartyAd.finder.manual_changed then PartyAd.finder.manual_changed() end
+    if PartyAdWindow and PartyAdWindow.RefreshRecruitTools then PartyAdWindow.RefreshRecruitTools() end
+    if not pa_window_is_showing() then return end
     local changed = 0
     if type(PartyAd.update_lfg_candidate_party_status) == "function" then
         changed = PartyAd.update_lfg_candidate_party_status()
@@ -185,6 +234,12 @@ local function pa_get_runtime_events()
     end
     if defs.GROUP_UPDATED ~= nil then
         events[#events + 1] = defs.GROUP_UPDATED
+    end
+    if defs.GROUP_SET_LEADER ~= nil then
+        events[#events + 1] = defs.GROUP_SET_LEADER
+    end
+    if defs.GROUP_PLAYER_ADDED ~= nil then
+        events[#events + 1] = defs.GROUP_PLAYER_ADDED
     end
     if defs.BATTLEGROUP_UPDATED ~= nil then
         events[#events + 1] = defs.BATTLEGROUP_UPDATED
@@ -436,14 +491,15 @@ function PartyAd.OnSocialSearchUpdated()
 end
 
 function PartyAd.register_runtime_events()
-    if PartyAd._runtime_events_registered == true then
-        return
-    end
     if type(RegisterEventHandler) ~= "function" then
         return
     end
 
-    pa_register_chat_channels_event()
+    if pa_window_is_showing() then
+        pa_sync_note_clock(false)
+        pa_register_chat_channels_event()
+    end
+    if PartyAd._runtime_events_registered == true then return end
     local registered = pa_for_each_runtime_event(function(event_id)
         RegisterEventHandler(event_id, "PartyAd.OnPartyUpdated")
     end)
@@ -451,13 +507,25 @@ function PartyAd.register_runtime_events()
         return
     end
     PartyAd._runtime_events_registered = true
-    PartyAd.reset_auto_partynote()
+    -- Saving an explicit opt-in can already have started a verified lookup.
+    if not PartyAd.pending_auto_partynote then PartyAd.reset_auto_partynote() end
 end
 
-function PartyAd.unregister_runtime_events()
+local function pa_watch_party()
+    if PartyAd.party_roles then return true end
+    if not PartyAd.recruit_state then return false end
+    if PartyAdWindow and PartyAdWindow.CompactShowing and PartyAdWindow.CompactShowing() then return true end
+    return PartyAd.recruit_state == "active" and (PartyAd.saved.use_auto_partynote or PartyAd.saved.use_auto_inviter)
+end
+
+function PartyAd.unregister_runtime_events(leaving_tab)
+    pa_unregister_chat_channels_event()
+    if leaving_tab and pa_watch_party() then
+        pa_sync_note_clock(true)
+        return
+    end
     PartyAd.cancel_auto_partynote()
     pa_note_roster = nil
-    pa_unregister_chat_channels_event()
     if PartyAd._runtime_events_registered ~= true then
         return
     end
@@ -475,9 +543,29 @@ function PartyAd.unregister_runtime_events()
     PartyAd._runtime_events_registered = false
 end
 
+-- Pause releases only PartyAd's invitation session and pending note work.
+-- Resume starts from the current roster without replaying missed joins.
+function PartyAd.set_recruit_state(state, invite_changed)
+    local previous = PartyAd.recruit_state
+    local changed = previous ~= state
+    PartyAd.recruit_state = state
+    if pa_window_is_showing() or pa_watch_party() then
+        if changed then PartyAd.reset_auto_partynote() end
+        PartyAd.register_runtime_events()
+    else
+        PartyAd.unregister_runtime_events()
+    end
+    PartyAd.sync_auto_inviter(invite_changed)
+    if changed and PartyAd.finder and PartyAd.finder.recruit_state_changed then
+        PartyAd.finder.recruit_state_changed(previous, state)
+    end
+    PartyAd.refresh_window()
+end
+
 -- Addon lifecycle entrypoints.
 function PartyAd.Initialize()
     PartyAd.ensure_saved_defaults()
+    PartyAd.recruit_state = nil
     PartyAd._runtime_events_registered = false
     PartyAd._lfg_scan_event_registered = false
     PartyAd._lfg_social_search_event_registered = false
@@ -502,6 +590,8 @@ function PartyAd.Initialize()
 end
 
 function PartyAd.Shutdown()
+    PartyAd.party_roles = nil
+    PartyAd.recruit_state = nil
     if PartyAdWindow and PartyAdWindow.ShutdownFinder then PartyAdWindow.ShutdownFinder() end
     if PartyAd.finder then PartyAd.finder.shutdown() end
     PartyAd.stop_auto_inviter()

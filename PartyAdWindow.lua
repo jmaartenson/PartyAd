@@ -20,32 +20,32 @@ PartyAdWindow.preview_note_hint_text = ""
 
 local PAW_TARGETS_DETECTED_LABEL = "Party Targets (max 6)"
 local PAW_TARGETS_DIRECT_LABEL = "Needed roles"
-local PAW_LFG_SCAN_TOOLTIP = "While Recruit players is open, lists likely solo LFG players from the LFG and General channels."
-local PAW_LFG_CLEAR_TOOLTIP = "Clear captured LFG lines and chat leads."
+local PAW_LFG_SCAN_TOOLTIP = "Scans LFG and General chat for players who seem to be looking for a group."
+local PAW_LFG_CLEAR_TOOLTIP = "Clear chat history and players found in chat. Finder listings stay."
 local PAW_LFG_CLEAR_COLOR = { r = 170, g = 170, b = 170 }
 local PAW_LFG_CLEAR_HOVER_COLOR = { r = 255, g = 215, b = 0 }
-local PAW_AUTO_INVITE_TOOLTIP = "Invites players who whisper the key while Recruit players is open. Closing restores Auto Inviter's settings."
-local PAW_AUTO_NOTE_TOOLTIP = "Updates your [PA] note when enabled and whenever players join or leave while Recruit players is open.\nYou must lead an open party. Click Update to set your first note."
-local PAW_AUTO_INVITE_MISSING_TOOLTIP = "Get Auto Inviter:\nhttps://tools.idrinth.de/addons/ror-autoinviter/"
+local PAW_AUTO_INVITE_TOOLTIP = "Requires Auto Inviter. Invites players who whisper the key."
+local PAW_AUTO_NOTE_TOOLTIP = "Auto-updates your /partynote when running an open party."
+local PAW_AUTO_INVITE_MISSING_TOOLTIP = "Install and enable Auto Inviter to use auto-invites.\nhttps://tools.idrinth.de/addons/ror-autoinviter/"
 local PAW_UI_TOOLTIPS = {
     AutoNoteButton = PAW_AUTO_NOTE_TOOLTIP,
     AutoNoteLabel = PAW_AUTO_NOTE_TOOLTIP,
     AutoInviteButton = PAW_AUTO_INVITE_TOOLTIP,
     AutoInviteLabel = PAW_AUTO_INVITE_TOOLTIP,
-    AutoInviteStatusLabel = PAW_AUTO_INVITE_TOOLTIP,
-    AutoInviteModeComboBox = "Who may join. Known = friends, guild and alliance.",
-    AutoInviteKeyEditBox = "Exact whisper text for an invite.",
-    PurposePresetLabel = "Choose a purpose for the group. Pick Custom... to write your own.",
-    PurposePresetComboBox = "Choose a purpose for the group. Pick Custom... to write your own.",
-    PurposeLabel = "Editable custom purpose used in /partynote and LFG ads.",
-    PurposeEditBox = "Editable custom purpose used in /partynote and LFG ads.",
-    UseSpecCheckButton = "Counts DPS-spec healers as DPS when scoreboard data exists.",
-    UseSpecCheckLabel = "Counts DPS-spec healers as DPS when scoreboard data exists.",
-    UseDetectedNeedsButton = "On: subtract current party roles. Off: use direct needed roles.",
-    UseDetectedNeedsLabel = "On: subtract current party roles. Off: use direct needed roles.",
-    SelfRoleLabel = "Override your own role. Auto uses career and spec.",
-    SelfRoleComboBox = "Override your own role. Auto uses career and spec.",
-    AdvertiseButton = "Posts the advertise preview in your LFG channel.",
+    AutoInviteStatusLabel = "Stays on across tabs and Compact view. Pausing or closing both views restores Auto Inviter's settings.",
+    AutoInviteModeComboBox = "Known players are friends, guildmates and alliance members.",
+    AutoInviteKeyEditBox = "Enter the word players whisper for an invite.",
+    PurposePresetLabel = "Choose a purpose for the group. Use Custom... for your own text.",
+    PurposePresetComboBox = "Choose a purpose for the group. Use Custom... for your own text.",
+    PurposeLabel = "Type what you're recruiting for. This goes in your party note and LFG ad.",
+    PurposeEditBox = "Type what you're recruiting for. This goes in your party note and LFG ad.",
+    UseSpecCheckButton = "Healers specced for damage count as DPS.",
+    UseSpecCheckLabel = "Healers specced for damage count as DPS.",
+    UseDetectedNeedsButton = "PartyAd detects which roles you still need. Turn this off to update the numbers yourself.",
+    UseDetectedNeedsLabel = "PartyAd detects which roles you still need. Turn this off to update the numbers yourself.",
+    SelfRoleLabel = "Override your own role. Auto detects it for you.",
+    SelfRoleComboBox = "Override your own role. Auto detects it for you.",
+    AdvertiseButton = "Send one copy of this ad to public LFG.",
 }
 
 -- Local conversion/format helpers for labels and edit boxes.
@@ -114,7 +114,51 @@ local function paw_set_preview_note_hint(text, r, g, b)
     end
 end
 
-local function paw_show_text_tooltip(anchor_window, text)
+-- Keep the actual mouse owner for RoR's hover tracking. Paired controls
+-- share a visual anchor, so crossing from a box to its label can't move it.
+local PAW_TOOLTIP_ROWS = {
+    PartyAdWindowSelfRoleComboBox = "PartyAdWindowSelfRoleLabel",
+    PartyAd_SelfRoleComboBoxSelectedButton = "PartyAdWindowSelfRoleLabel",
+    PartyAdWindowPurposePresetComboBox = "PartyAdWindowPurposePresetLabel",
+    PartyAd_PurposePresetComboBoxSelectedButton = "PartyAdWindowPurposePresetLabel",
+    PartyAd_AutoInviteSelectedButton = "PartyAdWindowAutoInviteModeComboBox",
+}
+for _, key in ipairs({ "UseDetectedNeeds", "UseSpecCheck", "ScanLfg", "AutoNote", "AutoInvite" }) do
+    PAW_TOOLTIP_ROWS["PartyAdWindow" .. key .. "Label"] = "PartyAdWindow" .. key .. "Button"
+end
+
+-- Measure once per hover. Dimensions use each window's scale. DefaultTooltip
+-- is a child of Root, so its offsets use Root's scale even on a scaled row.
+local tip_anchor = {}
+local function paw_tooltip_anchor(row)
+    local tip = Tooltips.curTooltipWindow
+    if not tip or tip == "" or not WindowGetScreenPosition or not WindowGetDimensions or not WindowGetScale
+        or (DoesWindowExist and (not DoesWindowExist(row) or not DoesWindowExist(tip))) then
+        return Tooltips.ANCHOR_WINDOW_TOP or Tooltips.ANCHOR_CURSOR or Tooltips.ANCHOR_WINDOW_RIGHT
+    end
+    local x, y = WindowGetScreenPosition(row)
+    local _, row_h = WindowGetDimensions(row)
+    local w, h = WindowGetDimensions(tip)
+    local sw, sh = WindowGetDimensions("Root")
+    local scale, tip_scale, root_scale = WindowGetScale(row), WindowGetScale(tip), WindowGetScale("Root")
+    if not x or not y or not row_h or not w or not h or not sw or not sh or not scale or scale <= 0
+        or not tip_scale or not root_scale or root_scale <= 0 then return Tooltips.ANCHOR_WINDOW_TOP end
+    sw, sh = sw * root_scale, sh * root_scale
+    w, h, row_h = w * tip_scale, h * tip_scale, row_h * scale
+    local gap = 8 * root_scale
+    local bottom = y + row_h
+    local above = y >= h + 2 * gap or (bottom + h + 2 * gap > sh and y > sh - bottom)
+    local left = math.max(gap, math.min(x, sw - w - gap))
+    local top = math.max(gap, math.min(above and y - h - gap or bottom + gap, sh - h - gap))
+    tip_anchor.Point = above and "topleft" or "bottomleft"
+    tip_anchor.RelativePoint = above and "bottomleft" or "topleft"
+    tip_anchor.RelativeTo = row
+    tip_anchor.XOffset = (left - x) / root_scale
+    tip_anchor.YOffset = (above and top + h - y or top - bottom) / root_scale
+    return tip_anchor
+end
+
+local function paw_show_text_tooltip(anchor_window, text, row)
     if not (Tooltips and type(Tooltips.CreateTextOnlyTooltip) == "function" and type(Tooltips.SetTooltipText) == "function") then
         return
     end
@@ -128,8 +172,7 @@ local function paw_show_text_tooltip(anchor_window, text)
         Tooltips.Finalize()
     end
     if type(Tooltips.AnchorTooltip) == "function" then
-        local anchor = Tooltips.ANCHOR_WINDOW_RIGHT or Tooltips.ANCHOR_CURSOR
-        Tooltips.AnchorTooltip(anchor)
+        Tooltips.AnchorTooltip(paw_tooltip_anchor(row or PAW_TOOLTIP_ROWS[anchor_window] or anchor_window))
     end
 end
 
@@ -303,9 +346,9 @@ end
 
 -- A view switch must release window-only subscriptions without stopping Finder.
 local function paw_release_recruit()
-    PartyAd.stop_auto_inviter()
+    if not PartyAd.recruit_state then PartyAd.stop_auto_inviter() end
     if PartyAd and type(PartyAd.unregister_runtime_events) == "function" then
-        PartyAd.unregister_runtime_events()
+        PartyAd.unregister_runtime_events(true)
     end
     if PartyAd and type(PartyAd.unregister_lfg_scan_event) == "function" then
         PartyAd.unregister_lfg_scan_event()
@@ -320,7 +363,7 @@ local function paw_release_recruit()
 end
 
 function PartyAdWindow.HideRecruit()
-    paw_release_recruit()
+    if not PartyAdWindow.LeaveRecruit then paw_release_recruit() end
     WindowSetShowing(PartyAdWindow.name, false)
     PartyAdWindow.RefreshLfgScanWindowState()
 end
@@ -336,9 +379,10 @@ end
 function PartyAdWindow.OnShown()
     if PartyAdWindow.EnterRecruit then PartyAdWindow.EnterRecruit() end
     PartyAdWindow.ApplyWindowSize()
-    PartyAd.reset_auto_partynote()
+    if not PartyAd._runtime_events_registered then PartyAd.reset_auto_partynote() end
     PartyAd.sync_auto_inviter()
     PartyAdWindow.RefreshAutoInviter()
+    if PartyAdWindow.RefreshRecruitTools then PartyAdWindow.RefreshRecruitTools() end
 end
 
 function PartyAdWindow.OnHidden()
@@ -346,7 +390,7 @@ function PartyAdWindow.OnHidden()
     if PartyAd._runtime_events_registered or PartyAd._lfg_scan_event_registered then
         paw_release_recruit()
         PartyAdWindow.RefreshLfgScanWindowState()
-    else
+    elseif not PartyAd.recruit_state then
         PartyAd.cancel_auto_partynote()
         PartyAd.stop_auto_inviter()
     end
@@ -443,17 +487,17 @@ function PartyAdWindow.Initialize()
         { "HealerLabel", L"Healer" },
         { "DpsLabel", L"DPS" },
         { "PurposePresetLabel", L"Purpose" },
-        { "OptionsLabel", L"Options" },
+        { "OptionsLabel", L"Recruiting" },
         { "UseSpecCheckLabel", L"Alt-spec check" },
-        { "ScanLfgLabel", L"Scan LFG chat" },
+        { "ScanLfgLabel", L"Scan LFG chat (Recruit players only)" },
         { "UseDetectedNeedsLabel", L"Detect roles" },
         { "SelfRoleLabel", L"Your role" },
-        { "AutoInviteLabel", L"Auto-invite" },
+        { "AutoInviteLabel", L"Auto-invite (requires Auto Inviter)" },
         { "AutoInviteKeyLabel", L"Key" },
         { "PreviewLabel", L"Party note" },
         { "AutoNoteLabel", L"Auto-update note" },
         { "PreviewNoteStatusLabel", L"" },
-        { "AdvertisePreviewLabel", L"Public LFG ad" },
+        { "AdvertisePreviewLabel", L"Public LFG advertisement preview" },
     }
     for i = 1, #label_texts do
         local entry = label_texts[i]
@@ -487,7 +531,7 @@ function PartyAdWindow.Initialize()
     ButtonSetStayDownFlag(PartyAdWindow.name .. "ScanLfgButton", true)
     ButtonSetStayDownFlag(PartyAdWindow.name .. "UseDetectedNeedsButton", true)
 
-    ButtonSetText(PartyAdWindow.name .. "AdvertiseButton", L"Post once to LFG")
+    ButtonSetText(PartyAdWindow.name .. "AdvertiseButton", L"Advertise in LFG")
     if PartyAdWindow.InitializeFinderUi then PartyAdWindow.InitializeFinderUi() end
 
     paw_sync_visible_runtime_state()
@@ -571,12 +615,12 @@ function PartyAdWindow.RefreshPurpose()
     end
 end
 
-function PartyAdWindow.RefreshCounts()
+function PartyAdWindow.RefreshCounts(missing, counts)
     if not PartyAd then
         return
     end
 
-    local missing, counts = PartyAd.get_missing_counts()
+    if not missing then missing, counts = PartyAd.get_missing_counts(PartyAdWindow.roster_rows) end
     counts = counts or {}
     if PartyAdWindow.RefreshRecruitCounts then
         PartyAdWindow.RefreshRecruitCounts(missing,counts)
@@ -620,21 +664,22 @@ function PartyAdWindow.RefreshChannelState()
     end
 end
 
-function PartyAdWindow.RefreshOptions()
+function PartyAdWindow.RefreshOptions(force)
     if not PartyAd or not PartyAd.saved then
         return
     end
-    PartyAdWindow.RefreshAutoInviter()
+    PartyAdWindow.RefreshAutoInviter(force)
 
-    ButtonSetPressedFlag(PartyAdWindow.name .. "UseSpecCheckButton", PartyAd.saved.use_scoreboard_spec_check == true)
-    ButtonSetPressedFlag(PartyAdWindow.name .. "AutoNoteButton", PartyAd.saved.use_auto_partynote == true)
-    ButtonSetPressedFlag(PartyAdWindow.name .. "ScanLfgButton", PartyAd.saved.use_lfg_scan == true)
-    ButtonSetPressedFlag(PartyAdWindow.name .. "UseDetectedNeedsButton", PartyAd.saved.use_detected_roles_for_needs == true)
+    local options = PartyAdWindow.settings_draft or PartyAd.saved
+    ButtonSetPressedFlag(PartyAdWindow.name .. "UseSpecCheckButton", options.use_scoreboard_spec_check == true)
+    ButtonSetPressedFlag(PartyAdWindow.name .. "AutoNoteButton", options.use_auto_partynote == true)
+    ButtonSetPressedFlag(PartyAdWindow.name .. "ScanLfgButton", options.use_lfg_scan == true)
+    ButtonSetPressedFlag(PartyAdWindow.name .. "UseDetectedNeedsButton", options.use_detected_roles_for_needs == true)
     PartyAdWindow.RefreshChannelState()
 
     PartyAdWindow.InitSelfRoleCombo()
 
-    local selected_key = PartyAd.get_self_role_override()
+    local selected_key = PartyAd.get_party_self_role()
     local selected = 1
     for i = 1, #PartyAdWindow.self_role_combo_items do
         local item = PartyAdWindow.self_role_combo_items[i]
@@ -652,8 +697,10 @@ end
 -- Optional invitation controls share the window lifetime, not standalone settings.
 function PartyAdWindow.RefreshAutoInviter(force)
     local available = PartyAd.get_auto_inviter() ~= nil
-    local active = PartyAd.auto_inviter_is_active()
-    local mode_key, key = PartyAd.saved.auto_invite_mode, PartyAd.saved.auto_invite_key
+    local draft = PartyAdWindow.settings_draft
+    local s = draft or PartyAd.saved
+    local active = draft and s.use_auto_inviter or PartyAd.auto_inviter_is_active()
+    local mode_key, key = s.auto_invite_mode, s.auto_invite_key
     local view = PartyAdWindow.auto_invite_view
     if not force and view and view.available == available and view.active == active
         and view.mode == mode_key and view.key == key then return end
@@ -678,7 +725,9 @@ function PartyAdWindow.RefreshAutoInviter(force)
     end
     if type(LabelSetText) == "function" then
         local status = "Requires Auto Inviter"
-        if available then status = active and "Active while Recruit players is open" or "Auto-invite off" end
+        if available then
+            status = active and (draft and "Uses your saved whisper key" or "Active while recruiting") or "Auto-invite off"
+        end
         LabelSetText(name .. "AutoInviteStatusLabel", paw_to_wstring(status))
     end
     if type(LabelSetTextColor) == "function" then
@@ -696,14 +745,14 @@ function PartyAdWindow.RefreshAutoInviter(force)
         end
         local selected = 1
         for i, mode in ipairs(PartyAd.AUTO_INVITE_MODES) do
-            if mode.key == PartyAd.saved.auto_invite_mode then selected = i end
+            if mode.key == mode_key then selected = i end
         end
         ComboBoxSetSelectedMenuItem(combo, selected)
     end
     if type(TextEditBoxSetText) == "function" then
         local key_name = name .. "AutoInviteKeyEditBox"
-        if tostring(TextEditBoxGetText(key_name) or "") ~= PartyAd.saved.auto_invite_key then
-            TextEditBoxSetText(key_name, paw_to_wstring(PartyAd.saved.auto_invite_key))
+        if tostring(TextEditBoxGetText(key_name) or "") ~= key then
+            TextEditBoxSetText(key_name, paw_to_wstring(key))
         end
     end
     PartyAdWindow.is_refreshing = refreshing
@@ -711,6 +760,13 @@ end
 
 function PartyAdWindow.OnToggleAutoInvite()
     if PartyAdWindow.is_refreshing or not PartyAd.get_auto_inviter() then return end
+    local draft = PartyAdWindow.settings_draft
+    if draft then
+        draft.use_auto_inviter = not draft.use_auto_inviter
+        PartyAdWindow.RefreshAutoInviter()
+        PartyAdWindow.DrawSettings()
+        return
+    end
     PartyAd.saved.use_auto_inviter = not PartyAd.saved.use_auto_inviter
     local ok, reason = PartyAd.sync_auto_inviter()
     if not ok then
@@ -726,6 +782,11 @@ function PartyAdWindow.OnAutoInviteModeChanged()
     local index = ComboBoxGetSelectedMenuItem(PartyAdWindow.name .. "AutoInviteModeComboBox")
     local mode = PartyAd.AUTO_INVITE_MODES[index]
     if not mode then return end
+    if PartyAdWindow.settings_draft then
+        PartyAdWindow.settings_draft.auto_invite_mode = mode.key
+        PartyAdWindow.DrawSettings()
+        return
+    end
     PartyAd.saved.auto_invite_mode = mode.key
     local ok, reason = PartyAd.sync_auto_inviter(true)
     if not ok then PartyAd.print("[Error] " .. reason) end
@@ -736,6 +797,13 @@ function PartyAdWindow.OnAutoInviteKeyChanged()
     if PartyAdWindow.is_refreshing or not PartyAd.get_auto_inviter() then return end
     local key = tostring(TextEditBoxGetText(PartyAdWindow.name .. "AutoInviteKeyEditBox") or "")
     if not key:find("%S") or key:find("[\r\n]") then return end
+    if PartyAdWindow.settings_draft then
+        if PartyAdWindow.settings_draft.auto_invite_key ~= key then
+            PartyAdWindow.settings_draft.auto_invite_key = key
+            PartyAdWindow.DrawSettings()
+        end
+        return
+    end
     local previous = PartyAd.saved.auto_invite_key
     if key == previous then return end
     PartyAd.saved.auto_invite_key = key
@@ -749,6 +817,7 @@ end
 
 function PartyAdWindow.OnAutoInviteKeyFocusLost()
     if PartyAdWindow.is_refreshing or not PartyAd.get_auto_inviter() then return end
+    if PartyAdWindow.BuildSettings and not PartyAdWindow.settings_draft then return end
     PartyAdWindow.OnAutoInviteKeyChanged()
     PartyAdWindow.RefreshAutoInviter(true)
 end
@@ -774,13 +843,6 @@ function PartyAdWindow.RefreshPartynoteSyncHint(partynote_preview_text)
         return
     end
 
-    local preview_text = partynote_preview_text
-    if type(preview_text) ~= "string" then
-        local missing = PartyAd.get_missing_counts()
-        preview_text = PartyAd.build_partynote_text(missing)
-    end
-    preview_text = paw_trim(preview_text)
-
     local baseline_note = nil
     if type(PartyAd.get_partynote_hint_candidate) == "function" then
         baseline_note = PartyAd.get_partynote_hint_candidate()
@@ -797,7 +859,11 @@ function PartyAdWindow.RefreshPartynoteSyncHint(partynote_preview_text)
         paw_set_preview_note_hint("")
         return
     end
-    if baseline_text == preview_text then
+    local preview_text = partynote_preview_text
+    if type(preview_text) ~= "string" then
+        preview_text = PartyAd.build_partynote_text(PartyAd.get_missing_counts())
+    end
+    if baseline_text == paw_trim(preview_text) then
         paw_set_preview_note_hint("")
         return
     end
@@ -833,7 +899,7 @@ function PartyAdWindow.OnMouseOverPreviewNoteStatus()
         anchor_window = SystemData.ActiveWindow.name
     end
 
-    paw_show_text_tooltip(anchor_window, "Current /partynote does not match this preview.")
+    paw_show_text_tooltip(anchor_window, "Your party note does not match this preview. Click Update to replace it.")
 end
 
 function PartyAdWindow.OnMouseOverEndPreviewNoteStatus()
@@ -903,19 +969,20 @@ function PartyAdWindow.OnMouseOverEndLfgClearLabel()
     paw_clear_tooltip()
 end
 
-function PartyAdWindow.RefreshPreview()
+function PartyAdWindow.RefreshPreview(missing)
     if not PartyAd then
         return
     end
 
-    local missing = PartyAd.get_missing_counts()
+    missing = missing or PartyAd.get_missing_counts()
     local partynote_preview_text = PartyAd.build_partynote_text(missing)
-    local advertise_preview_text = PartyAd.build_advertise_text()
+    local advertise_preview_text = PartyAd.build_advertise_text(missing)
     advertise_preview_text = paw_strip_non_icon_label_markup(advertise_preview_text)
 
     if PartyAdWindow.ui then
-        PartyAdWindow.ui.text(PartyAdWindow.name .. "PreviewNoteTextLabel", partynote_preview_text)
-        PartyAdWindow.ui.text(PartyAdWindow.name .. "AdvertisePreviewTextLabel", advertise_preview_text)
+        local ui = PartyAdWindow.ui
+        ui.text(PartyAdWindow.name .. "PreviewNoteTextLabel", partynote_preview_text, ui.ink)
+        ui.text(PartyAdWindow.name .. "AdvertisePreviewTextLabel", advertise_preview_text, ui.ink)
     else
         LabelSetText(PartyAdWindow.name .. "PreviewNoteTextLabel", paw_to_wstring(partynote_preview_text))
         LabelSetText(PartyAdWindow.name .. "AdvertisePreviewTextLabel", paw_to_wstring(advertise_preview_text))
@@ -931,8 +998,9 @@ function PartyAdWindow.RefreshAll()
     PartyAdWindow.RefreshTargets()
     PartyAdWindow.RefreshPurpose()
     PartyAdWindow.RefreshOptions()
-    PartyAdWindow.RefreshCounts()
-    PartyAdWindow.RefreshPreview()
+    local missing, counts = PartyAd.get_missing_counts(PartyAdWindow.roster_rows)
+    PartyAdWindow.RefreshCounts(missing, counts)
+    PartyAdWindow.RefreshPreview(missing)
     if PartyAdWindow.RefreshRecruit then PartyAdWindow.RefreshRecruit() end
     PartyAdWindow.is_refreshing = false
 end
@@ -955,8 +1023,8 @@ function PartyAdWindow.SavePurposeFromUi()
 end
 
 -- Purpose and option event handlers.
-local function paw_settings_changed()
-    if PartyAd.finder and PartyAd.finder.settings_changed then PartyAd.finder.settings_changed() end
+local function paw_settings_changed(edited)
+    if PartyAd.finder and PartyAd.finder.settings_changed then PartyAd.finder.settings_changed(edited) end
 end
 
 local function paw_toggle_option(saved_key, button_name_suffix)
@@ -965,8 +1033,14 @@ local function paw_toggle_option(saved_key, button_name_suffix)
     end
 
     local button_name = PartyAdWindow.name .. button_name_suffix
-    local next_state = PartyAd.saved[saved_key] ~= true
+    local draft = PartyAdWindow.settings_draft
+    local next_state = (draft or PartyAd.saved)[saved_key] ~= true
     ButtonSetPressedFlag(button_name, next_state)
+    if draft then
+        draft[saved_key] = next_state
+        PartyAdWindow.DrawSettings()
+        return
+    end
     if saved_key == "use_detected_roles_for_needs" then
         local set_detection = PartyAd.set_recruit_detection or PartyAd.set_use_detected_roles_for_needs
         set_detection(next_state)
@@ -993,13 +1067,13 @@ end
 
 local function paw_adjust_target(role_key, delta)
     PartyAdWindow.SavePurposeFromUi()
-    PartyAd.adjust_target(role_key, delta)
-    paw_settings_changed()
+    if PartyAd.adjust_target(role_key, delta) then paw_settings_changed(role_key) end
     PartyAdWindow.RefreshAll()
 end
 
 function PartyAdWindow.OnPurposeFocusLost()
     PartyAdWindow.SavePurposeFromUi()
+    if PartyAd.finder and PartyAd.finder.manual_changed then PartyAd.finder.manual_changed() end
     PartyAdWindow.RefreshAll()
 end
 
@@ -1009,6 +1083,7 @@ function PartyAdWindow.OnPurposeTextChanged()
     end
     PartyAdWindow.SavePurposeFromUi()
     PartyAdWindow.RefreshPurposeCombo()
+    if PartyAdWindow.RefreshRecruitAction then PartyAdWindow.RefreshRecruitAction() end
     PartyAdWindow.RefreshPreview()
 end
 
@@ -1022,6 +1097,7 @@ function PartyAdWindow.OnSelChangedPurposePreset()
         return
     end
 
+    if PartyAd.finder and PartyAd.finder.propose_purpose and PartyAd.finder.propose_purpose(item.key) then return end
     PartyAd.set_purpose_mode(item.key)
     paw_settings_changed()
     PartyAdWindow.RefreshAll()
@@ -1086,7 +1162,7 @@ function PartyAdWindow.OnSelChangedSelfRole()
         return
     end
 
-    PartyAd.saved.self_role_override = item.key
+    PartyAd.set_self_role(item.key)
     paw_settings_changed()
     PartyAdWindow.RefreshAll()
 end

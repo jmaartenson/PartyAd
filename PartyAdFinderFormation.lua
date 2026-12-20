@@ -26,8 +26,16 @@ local function pa_offer(states, layers, person, index, target)
                                 local next_layer = layers[filled + 1]
                                 next_layer[#next_layer + 1] = key
                             end
-                            local v =
-                                { T = prev.T, H = prev.H, D = prev.D, cost = cost, tie = tie, person = person, role = role, prev = prev }
+                            local v = {
+                                T = prev.T,
+                                H = prev.H,
+                                D = prev.D,
+                                cost = cost,
+                                tie = tie,
+                                person = person,
+                                role = role,
+                                prev = prev,
+                            }
                             v[role] = v[role] + 1
                             states[key] = v
                         end
@@ -96,12 +104,12 @@ function F.review(activity, force)
         result.reason = "Choose a Finder activity."
         return result
     end
-    cache[activity] = result
     local active = F.status()
     if active.mode ~= "seeking" or not active.confirmed or not s.finder_activities[activity] or not F.solo() then
         result.reason = "List yourself for this activity first."
         return result
     end
+    cache[activity] = result
     if target.T + target.H + target.D ~= (manual and 5 or 6) then
         result.reason = manual and "Set five openings in Recruit." or "Set six party targets in Recruit."
         return result

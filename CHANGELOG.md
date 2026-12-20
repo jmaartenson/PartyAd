@@ -1,20 +1,17 @@
 # Changelog
-All notable changes to this project are documented in this file.
 
-## About PartyAd
-PartyAd helps Return of Reckoning players find or recruit for a single party.
+## [0.3.0] - 2026-12-20
 
-## [0.3.0] - 2026-12-19
-
-- Click the movable icon to open PartyAd. If the icon is hidden, type `/partyad`.
-- **Find a group** lets you list your roles for several dungeons or Beastlord. Browse groups or **All players** without listing.
-- Click an activity name to see a suggested lineup. When six players fit, choose **Start this group** and **Confirm and lead** to replace your solo listing with a group at 1/6. Send the invites yourself from **Discovered**.
-- **Recruit players** combines Finder matches and LFG chat leads in **Discovered**. You can still use a custom purpose, update your party note and post once to LFG.
-- **Show chat** and hover history label each message with `LFG:` or `General:`.
-- Finder automatically joins `PartyAdFinder`, a [custom chat channel](https://wiki.returnofreckoning.com/Chat_Channels) for your side. It waits if no slot is free. To turn it off, uncheck **Enable Finder** in **Find a group → Settings** and click **Save settings**. Finder keeps the final withdrawal message hidden while leaving its channel.
-- Listings last 60 minutes by default. Change the duration up to four hours and set private reminders, initially every 15 minutes. The movable icon and Compact view show the time left. **X** hides the compact window. **Stop** ends the listing.
-- Joining a party ends your solo listing. Full groups stay visible and reopen vacancies until the leader delists or time runs out.
-- **Auto-update note** now defaults on for new settings. Existing choices stay unchanged. Note updates, chat scanning and Auto Inviter pause when you leave **Recruit players**.
+- Added Finder for players looking for a group and leaders recruiting for one.
+- Finder suggests groups based on roles and activities. Players can set a preferred role and leaders can see it on hover.
+- Reworked the recruiting window to show Finder players alongside LFG chat matches.
+- Party leaders can use **Show party** to correct detected roles for the current party.
+- Added a movable icon, Compact view and a shared Settings tab for recruiting and Finder. Save and Cancel both keep Settings open.
+- Finder can play a sound for new matches and show changes to your listing in chat.
+- **Start recruiting** keeps note updates and auto-invites active across tabs and in Compact view. **Pause** suspends both. Chat scanning stays on Recruit players.
+- Added `/partyad who` to list Finder channel members.
+- **Auto-update note** is now on by default for new users.
+- Chat history shows channel names instead of numbers. Tooltips now sit above the row when there is room.
 
 ## [0.2.6] - 2026-12-19
 

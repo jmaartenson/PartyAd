@@ -6,53 +6,20 @@ local b = W.name
 local PAGE_SIZE, CHAT_SIZE = 5, 3
 local state = { page = 1, pages = 1, rows = {}, count = 0 }
 local counters = { "Tank", "Healer", "Dps" }
-
--- The options occupy the same space as the role controls.
-local normal = {
-    "TargetsLabel",
-    "SelfRoleLabel",
-    "SelfRoleComboBox",
-    "CurrentColumnLabel",
-    "RoleHead",
-    "GoalHead",
-    "NeedHead",
-    "Explain",
-}
-local advanced = {
-    "OptionsLabel",
-    "RecruitOnly",
-    "AutoInviteKeyLabel",
-    "AutoInviteKeyEditBox",
-    "AutoInviteModeComboBox",
-    "AutoInviteStatusLabel",
-}
-for _, k in ipairs(counters) do
-    for _, suffix in ipairs({ "Value", "Label", "MinusButton", "PlusButton", "CurrentValue", "Need", "Shade" }) do
-        normal[#normal + 1] = k .. suffix
-    end
-end
-for _, k in ipairs({ "UseDetectedNeeds", "UseSpecCheck", "ScanLfg", "AutoNote", "AutoInvite" }) do
-    advanced[#advanced + 1] = k .. "Button"
-    advanced[#advanced + 1] = k .. "Label"
-end
-local function paw_options(on)
-    state.options = on
-    for _, key in ipairs(normal) do
-        ui.show(b .. key, not on)
-    end
-    for _, key in ipairs(advanced) do
-        ui.show(b .. key, on)
-    end
-end
+local paw_refresh_assignments
 
 -- Actions are bound to a visible candidate and revalidated by Finder.
+local function paw_whisper_only(row)
+    return not row.match or not state.can_invite
+end
+
 local function paw_contact(index)
     local row = state.rows[index]
     if not row or row.mine or row.stale or row.pending then
         return
     end
     local F = PartyAd.finder
-    if row.source == "LFG" then
+    if paw_whisper_only(row) then
         ui.report(F.whisper(row))
     else
         ui.report(F.invite(row, row.role))
@@ -70,15 +37,28 @@ local function paw_candidate_tip(index)
         return details
     end
     if row.source == "LFG" then
-        return details .. "\nInferred from chat. Whisper to check."
+        return details .. "\nRole estimated from chat. Whisper to confirm."
+    end
+    if row.pending then
+        return details .. "\nInvite pending."
+    end
+    if paw_whisper_only(row) then
+        return details
     end
     return details .. "\nRight-click Invite to whisper first."
 end
 
-function W.OnInviteWhisper()
+local function paw_invite_row()
     local index = tonumber(SystemData.ActiveWindow.name:match("Person(%d+)Action$"))
-    local row = index and state.rows[index]
-    if row and not row.mine and not row.stale then
+    return index and state.rows[index]
+end
+function W.OnInviteWhisperDown()
+    state.right_click = paw_invite_row()
+end
+function W.OnInviteWhisper()
+    local row = state.right_click
+    state.right_click = nil
+    if row and row == paw_invite_row() and not row.mine and not row.stale then
         ui.report(PartyAd.finder.whisper(row))
     end
 end
@@ -128,14 +108,147 @@ local function paw_chat_row(index, y)
         history
     )
 end
+-- Show party shares the candidate pane. Create its six rows only on first use.
+local roster = b .. "Roster"
+local role_choices = { "auto", "tank", "healer", "dps" }
+local function paw_role_menu(index)
+    local row = W.roster_rows and W.roster_rows[index]
+    local menu = EA_Window_ContextMenu
+    if not row or not menu or not menu.CreateContextMenu or not menu.AddMenuItem or not menu.Finalize then
+        return
+    end
+    local key = row.key
+    menu.CreateContextMenu(roster .. index .. "Assigned")
+    for _, choice in ipairs(role_choices) do
+        local role = choice
+        local text = ui.roles[PartyAd.finder.protocol.letter[role]] or "Auto"
+        menu.AddMenuItem(ui.wide(text), function()
+            if W.roster_rows then
+                PartyAd.finder.party.set_role(key, role)
+            end
+        end, role == (row.assigned or "auto"), true)
+    end
+    menu.Finalize()
+end
+
+local function paw_build_roster()
+    state.roster = {}
+    ui.make(b, "Roster", "Panel", 437, 141, 412, 257, true)
+    ui.label(roster, "PlayerHead", 6, 5, 183, "Player", ui.muted, ui.small, "leftcenter")
+    ui.label(roster, "DetectedHead", 190, 5, 110, "Detected", ui.muted, ui.small, "center")
+    ui.label(roster, "AssignedHead", 300, 5, 112, "Assigned", ui.muted, ui.small, "center")
+    ui.bind(roster .. "DetectedHead", nil, "The role PartyAd detects for each player.")
+    ui.bind(roster .. "AssignedHead", nil, "Choose a role for this party. Auto uses the detected role.")
+    for i = 1, PartyAd.PARTY_SIZE do
+        local index = i
+        local slot = ui.make(roster, tostring(i), "Panel", 0, 30 + (i - 1) * 38, 412, 36, true)
+        local shade = i % 2 == 1 and 25 or 18
+        ui.fill(slot, "Shade", 0, 0, 412, 36, shade, shade + 3, shade + 8)
+        local icon_x, icon_y = 6, 4
+        ui.image(slot, "Icon", icon_x, icon_y, 28)
+        -- Both scoreboard glyphs occupy only the top left of a 32px texture.
+        local badge = ui.image(slot, "AltSpec", icon_x, icon_y, 32)
+        WindowSetLayer(badge, Window.Layers.SECONDARY)
+        local name = ui.label(slot, "Name", 45, 5, 145, "", ui.ink, ui.font, "leftcenter")
+        ui.bind(name, nil, function()
+            local row = state.roster[index]
+            return row and row.name
+        end)
+        ui.label(slot, "Detected", 190, 5, 110, "", ui.ink, ui.font, "center")
+        ui.link(slot, "Assigned", 300, 5, 112, "Auto", function()
+            paw_role_menu(index)
+        end, "Change this player's role for this party.")
+    end
+end
+
+-- Use the scoreboard's melee/ranged badge over the real career icon.
+local function paw_dps_badge(row, role)
+    if role ~= "dps" or not row.career_line then
+        return
+    end
+    local base = PartyAd.get_role_from_career_line(row.career_line)
+    if not base or base == "dps" then
+        return
+    end
+    local cl, kind = GameData.CareerLine, row.archtype
+    if kind ~= 2 and kind ~= 3 then
+        local melee = base == "tank" or row.career_line == cl.WARRIOR_PRIEST or row.career_line == cl.DISCIPLE
+        kind = melee and 2 or 3
+    end
+    local icons = RoRGroupScoreboard and RoRGroupScoreboard.ArchTypeIcons
+    return icons and icons[kind] or (kind == 2 and 106 or 157)
+end
+
+local function paw_refresh_roster()
+    local lock = PartyAd.finder.party.role_lock()
+    local letter = PartyAd.finder.protocol.letter
+    local manual = PartyAd.finder_manual_targets
+    for i = 1, PartyAd.PARTY_SIZE do
+        local slot, row = roster .. i, W.roster_rows[i]
+        ui.show(slot, row ~= nil)
+        if row then
+            local assigned = row.assigned
+            if manual then
+                for _, member in ipairs(manual.members) do
+                    if member.key == row.key then
+                        assigned = member.role
+                    end
+                end
+            end
+            local detected = letter[row.detected]
+            local badge = paw_dps_badge(row, assigned or row.detected)
+            ui.portrait(slot .. "Icon", row)
+            ui.show(slot .. "AltSpec", badge ~= nil)
+            if badge then
+                ui.set_icon(slot .. "AltSpec", badge, 32)
+            end
+            ui.text(slot .. "Name", ui.fit(slot .. "Name", row.name, 144), row.mine and ui.gold or ui.ink)
+            ui.text(slot .. "Detected", ui.roles[detected] or "Unknown", ui.role_color(detected))
+            local label = assigned and ui.roles[letter[assigned]]
+                or (PartyAd.saved.use_detected_roles_for_needs and "Auto" or "-")
+            ui.action(slot .. "Assigned", label, lock, row.key, assigned and ui.gold or ui.blue)
+        end
+    end
+end
+
+local function paw_toggle_party()
+    if W.roster_rows then
+        W.roster_rows = nil
+    else
+        if not state.roster then
+            paw_build_roster()
+        end
+        W.roster_rows = state.roster
+        local missing, counts = PartyAd.get_missing_counts(W.roster_rows)
+        W.RefreshCounts(missing, counts)
+        W.RefreshPreview(missing)
+    end
+    W.RefreshDiscovered()
+end
+
+-- Candidate list and chat history.
 local function paw_discovered_rows()
-    ui.label(b, "Discovered", 441, 109, 170, "Discovered", ui.gold, ui.heading, "leftcenter", 30)
-    ui.bind(b .. "Discovered", nil, "Finder players and LFG leads. Each name appears once.")
-    ui.link(b, "History", 695, 111, 155, "Show chat", function()
+    ui.label(b, "Discovered", 441, 109, 147, "Discovered", ui.gold, ui.heading, "leftcenter", 30)
+    ui.bind(b .. "Discovered", nil, function()
+        if W.roster_rows then
+            return "Current party members and their roles."
+        end
+        if state.chat_only then
+            return "Messages found in LFG and General chat."
+        end
+        return "Players looking for a group, with your selected activity first."
+    end)
+    ui.link(b, "ShowParty", 589, 111, 132, "Show party", paw_toggle_party, function()
+        return W.roster_rows and "Show players looking for a group." or "View party members and their roles."
+    end)
+    ui.link(b, "History", 722, 111, 128, "Show chat", function()
+        W.roster_rows = nil
         state.chat_only = not state.chat_only
         state.page = 1
         W.RefreshDiscovered()
-    end, "Read captured chat lines, player links and rank details.")
+    end, function()
+        return state.chat_only and "Return to the list of players." or "Read messages found in LFG and General chat."
+    end)
     local clear = ui.label(b, "ClearLabel", 615, 112, 74, "clear", { 170, 170, 170 }, ui.small, "center")
     ui.bind(clear, W.OnClearLfgCandidates)
     WindowRegisterCoreEventHandler(clear, "OnMouseOver", "PartyAdWindow.OnMouseOverLfgClearLabel")
@@ -146,7 +259,7 @@ local function paw_discovered_rows()
         paw_chat_row(i, y)
     end
     ui.label(b, "Sources", 442, 146, 204, "", ui.muted, ui.small)
-    ui.bind(b .. "Sources", nil, "Players choose their Finder roles. LFG roles are estimates.")
+    ui.bind(b .. "Sources", nil, "Finder players pick their roles. PartyAd estimates roles from chat.")
     ui.link(b, "Prev", 647, 143, 69, "Prev", function()
         paw_turn_page(-1)
     end)
@@ -169,7 +282,7 @@ local function paw_discovered_rows()
         ui.bind(hit, nil, function()
             return paw_candidate_tip(index)
         end)
-        ui.bind(b .. prefix .. "Age", nil, "Time since the latest update. Renewals keep the original wait time.")
+        ui.bind(b .. prefix .. "Age", nil, "Time since the last Finder update or chat message.")
         local link = ui.link(b, prefix .. "Action", 757, baseline, 91, "", function()
             paw_contact(index)
         end, function()
@@ -180,14 +293,15 @@ local function paw_discovered_rows()
             if not row or row.stale then
                 return "Waiting for a fresh listing."
             end
-            if row.source == "LFG" then
-                return "Open a whisper."
-            end
             if row.pending then
                 return "Waiting for the player to join."
             end
-            return "Invite this player. Right-click to whisper first."
+            if paw_whisper_only(row) then
+                return "Whisper this player."
+            end
+            return "Send a party invite. Right-click to whisper."
         end)
+        WindowRegisterCoreEventHandler(link, "OnRButtonDown", "PartyAdWindow.OnInviteWhisperDown")
         WindowRegisterCoreEventHandler(link, "OnRButtonUp", "PartyAdWindow.OnInviteWhisper")
     end
 end
@@ -243,12 +357,48 @@ function W.RefreshDiscovered()
     if not use_chat then
         state.chat_only = false
     end
+    -- Pause only stops the tools. A group can also be listed with both views closed.
+    local listing = PartyAd.finder.status()
+    local locked
+    if not PartyAd.recruit_state and not (listing.mode == "leading" and listing.confirmed) then
+        W.roster_rows = nil
+        locked = listing.mode == "leading" and "Waiting for Finder to confirm your group."
+            or listing.mode == "seeking" and "Stop looking or list your group in Finder first."
+            or PartyAd.saved.use_finder and "Click Start recruiting or list your group in Finder."
+            or "Click Start recruiting first."
+    end
+    local party = W.roster_rows ~= nil
+    ui.show(b .. "ShowParty", not state.chat_only)
+    ui.action(b .. "ShowParty", party and "Show players" or "Show party", locked)
+    ui.show(b .. "History", use_chat == true)
+    ui.action(b .. "History", state.chat_only and "Show players" or "Show chat")
+    if party and state.showing_party then
+        return
+    end
+    state.showing_party = party
+    if state.roster then
+        ui.show(roster, party)
+    end
+    ui.show(b .. "Sources", not party)
+    if party then
+        ui.text(b .. "Discovered", "Party")
+        for _, name in ipairs({ "Empty", "Prev", "Page", "Next" }) do
+            ui.show(b .. name, false)
+        end
+        for i = 1, state.count do
+            for _, part in ipairs(parts) do
+                ui.show(b .. "Person" .. i .. part, false)
+            end
+            state.rows[i] = nil
+        end
+        state.count = 0
+        return
+    end
     local history = state.chat_only and PartyAd.get_lfg_candidates() or nil
     local all = not history and PartyAd.finder.discovered() or nil
     local mine = not history and ui.personal()
     local offset = mine and 1 or 0
-    local matched, chat, displayed = offset, 0, history and #history or #all + offset
-    local listing = PartyAd.finder.status()
+    local listed, chat, displayed = offset, 0, history and #history or #all + offset
     local blocked = ui.connection()
         or listing.mode == "seeking"
         or (listing.mode == "leading" and not listing.confirmed)
@@ -261,9 +411,10 @@ function W.RefreshDiscovered()
         if row.source == "LFG" then
             chat = chat + 1
         else
-            matched = matched + 1
+            listed = listed + 1
         end
     end
+    state.can_invite = listed > offset and not blocked and PartyAd.finder.can_lead()
     state.pages = math.max(1, math.ceil(displayed / (history and CHAT_SIZE or PAGE_SIZE)))
     state.page = math.min(state.page, state.pages)
     local start = (state.page - 1) * PAGE_SIZE + 1
@@ -271,10 +422,8 @@ function W.RefreshDiscovered()
     ui.text(
         b .. "Sources",
         history and displayed .. (displayed == 1 and " player" or " players")
-            or matched .. " Finder  /  " .. chat .. " chat"
+            or listed .. " Finder  /  " .. chat .. " chat"
     )
-    ui.show(b .. "History", use_chat == true)
-    ui.action(b .. "History", history and "Show players" or "Show chat")
     paw_messages(history)
     local paging = state.pages > 1
     ui.show(b .. "Prev", paging)
@@ -294,7 +443,7 @@ function W.RefreshDiscovered()
         if not msg and not state.supported and not use_chat then
             msg = "Enable Scan LFG chat to find players for this purpose."
         end
-        ui.text(b .. "Empty", history and "No captured lines yet." or msg or "No matching players yet.")
+        ui.text(b .. "Empty", history and "No captured lines yet." or msg or "No players looking yet.")
     end
     local count = 0
     for i = start, all and math.min(displayed, start + PAGE_SIZE - 1) or 0 do
@@ -302,8 +451,7 @@ function W.RefreshDiscovered()
         count = count + 1
         state.rows[count] = row
         local slot = b .. "Person" .. count
-        local whisper = row.source == "LFG"
-        local verb = row.mine and "You" or whisper and "Whisper" or row.pending and "Pending" or "Invite"
+        local verb = row.mine and "You" or row.pending and "Pending" or paw_whisper_only(row) and "Whisper" or "Invite"
         ui.portrait(slot .. "Icon", row)
         ui.text(
             slot .. "Name",
@@ -312,12 +460,7 @@ function W.RefreshDiscovered()
         )
         local role = row.mine and #row.roles > 1 and row.roles or ui.roles[row.role] or "?"
         ui.text(slot .. "Role", role, ui.role_color(row.role))
-        ui.action(
-            slot .. "Action",
-            verb,
-            row.mine or row.stale or row.pending or (not whisper and blocked),
-            row.name .. "/" .. verb .. "/" .. (row.role or "") .. "/" .. (row.id or "")
-        )
+        ui.action(slot .. "Action", verb, row.mine or row.stale or row.pending, row)
     end
     for i = 1, PAGE_SIZE do
         if i > count then
@@ -332,11 +475,24 @@ function W.RefreshDiscovered()
 end
 
 -- Public actions and Finder publishing are deliberately separate.
+local function paw_recruit()
+    if PartyAd.finder.status().mode == "leading" then
+        PartyAd.finder.stop()
+    elseif PartyAd.recruit_state then
+        PartyAd.set_recruit_state(nil)
+    elseif PartyAd.finder.status().mode == "idle" and PartyAd.get_purpose() ~= "" and PartyAd.finder.can_lead() then
+        PartyAd.set_recruit_state("active")
+    end
+    W.RefreshRecruit()
+end
+
 local function paw_list()
     local F = PartyAd.finder
     local s = F.status()
-    if s.mode == "leading" and s.activity == PartyAd.get_purpose_mode() then
-        F.stop()
+    if s.proposal then
+        F.confirm_purpose(s.proposal)
+    elseif s.mode == "leading" then
+        return
     elseif s.mode ~= "idle" and state.confirm ~= PartyAd.get_purpose_mode() then
         state.confirm = PartyAd.get_purpose_mode()
     else
@@ -347,30 +503,132 @@ local function paw_list()
     W.RefreshRecruit()
 end
 
--- Party visibility comes from the current roster, independently of Finder.
-local function paw_privacy(spots)
-    local player = GameData and GameData.Player
-    local settings = player and player.Group and player.Group.Settings
-    local public = settings and settings.isPublic
-    if IsWarBandActive and IsWarBandActive() then
-        if type(public) ~= "boolean" then
-            return 370, "Warband visibility unknown."
+-- Use the two lines below the role counts for one question at a time.
+-- Confirmed members become name links so the leader can correct a choice.
+local role_keys = { "T", "H", "D" }
+local function paw_assign(letter)
+    local entry = state.question
+    state.correcting = nil
+    if entry then
+        PartyAd.finder.party.assign(entry, letter and PartyAd.finder.protocol.role[letter])
+    end
+end
+local function paw_build_assignments()
+    ui.image(b, "JoinIcon", 30, 310, 26)
+    local name = ui.label(b, "JoinName", 63, 313, 155, "", ui.gold, ui.font, "leftcenter")
+    ui.bind(name, nil, function()
+        return state.question and state.question.name
+    end)
+    local offer = ui.label(b, "JoinOffer", 219, 313, 179, "", ui.muted, ui.small, "rightcenter")
+    ui.bind(offer, nil, function()
+        local roles = state.question and state.question.roles
+        return roles and ui.role_hint(roles)
+    end)
+    for i, letter in ipairs(role_keys) do
+        local key = letter
+        ui.link(b, "Join" .. key, 24 + (i - 1) * 94, 356, 94, ui.roles[key], function()
+            paw_assign(key)
+        end, "Count this player in this role.")
+    end
+    ui.link(b, "JoinSkip", 306, 356, 90, "Skip", function()
+        if state.correcting then
+            state.correcting = nil
+            paw_refresh_assignments(true)
+        else
+            paw_assign()
         end
-        return public and 76 or 72, public and "Warband is open." or "Warband is closed."
+    end, function()
+        return state.correcting and "Keep this player's current role." or "Leave your open roles unchanged."
+    end)
+    for i = 1, 5 do
+        local index = i
+        ui.link(b, "Counted" .. i, 26 + (i - 1) * 74, 358, 74, "", function()
+            state.correcting = state.assigned[index]
+            paw_refresh_assignments(true)
+        end, function()
+            local entry = state.assigned[index]
+            if entry and entry.role then
+                return entry.name
+                    .. "  /  "
+                    .. ui.roles[PartyAd.finder.protocol.letter[entry.role]]
+                    .. "\nClick to change this role."
+            end
+        end, ui.small)
     end
-    if public == true then
-        return 75, "Open party. Players can see it in Open Parties."
+    state.assigned = {}
+end
+
+paw_refresh_assignments = function(force)
+    local m = PartyAd.finder_manual_targets
+    if not force and state.manual == m and (not m or state.revision == m.revision) then
+        return
     end
-    if player and spots == 5 and player.isGroupLeader == false then
-        return 71, "Solo. No open party."
+    state.manual, state.revision = m, m and m.revision
+    if not state.assigned then
+        paw_build_assignments()
     end
-    if public == false then
-        return 71, "Closed party. Players need an invitation."
+    local question, count, editing = nil, 0, nil
+    if m then
+        for _, entry in ipairs(m.members) do
+            if entry.role then
+                count = count + 1
+                state.assigned[count] = entry
+                if state.correcting == entry then
+                    editing = entry
+                end
+            elseif not question then
+                question = entry
+            end
+        end
     end
-    return 370, "Party visibility unknown."
+    state.correcting = editing
+    question = editing or question
+    state.question = question
+    local prompt = question ~= nil
+    ui.show(b .. "SelfRoleComboBox", not prompt)
+    ui.show(b .. "SelfRoleLabel", not prompt)
+    ui.show(b .. "Explain", not prompt and count == 0)
+    ui.show(b .. "JoinIcon", prompt)
+    ui.show(b .. "JoinName", prompt)
+    ui.show(b .. "JoinOffer", prompt)
+    ui.show(b .. "JoinSkip", prompt)
+    if prompt then
+        ui.portrait(b .. "JoinIcon", question)
+        ui.text(b .. "JoinName", ui.fit(b .. "JoinName", question.name, 153))
+        local info = "Which spot?"
+        if editing then
+            info = "Counted as " .. ui.roles[PartyAd.finder.protocol.letter[question.role]]
+        elseif question.roles then
+            info = (#question.roles > 1 and "Prefers " or "Listed: ") .. ui.roles[question.roles:sub(1, 1)]
+        end
+        ui.text(b .. "JoinOffer", info)
+        ui.action(b .. "JoinSkip", editing and "Back" or "Skip", false, question)
+    end
+    for _, letter in ipairs(role_keys) do
+        local name = b .. "Join" .. letter
+        local show = prompt and m[PartyAd.finder.protocol.role[letter]] > 0
+        ui.show(name, show)
+        if show then
+            local match = question.roles and question.roles:find(letter, 1, true)
+            ui.action(name, ui.roles[letter], false, question, match and ui.gold or ui.blue)
+        end
+    end
+    for i = 1, 5 do
+        local name = b .. "Counted" .. i
+        ui.show(name, not prompt and i <= count)
+        if i > count then
+            state.assigned[i] = nil
+        elseif not prompt then
+            local entry = state.assigned[i]
+            ui.action(name, ui.fit(name, entry.name, 71), false, entry)
+        end
+    end
 end
 
 function W.RefreshRecruitCounts(missing, counts)
+    if W.roster_rows then
+        paw_refresh_roster()
+    end
     for _, role in ipairs(counters) do
         local key = role:lower()
         ui.text(b .. role .. "CurrentValue", tostring(counts[key] or 0))
@@ -385,17 +643,38 @@ function W.RefreshRecruitCounts(missing, counts)
     if not state.built then
         return
     end
-    local icon, hint = paw_privacy(missing.spots)
+    local icon, hint = ui.privacy(missing.spots)
     state.privacy = hint
     ui.set_icon(b .. "Privacy", icon, icon == 370 and 64 or 32)
     ui.text(b .. "Progress", tostring(6 - missing.spots) .. "/6 in party")
     ui.text(b .. "GoalHead", PartyAd.saved.use_detected_roles_for_needs and "Target" or "Request")
 end
 
+-- A remembered purpose is only a draft. Typing one never starts recruiting.
+function W.RefreshRecruitAction()
+    if not state.built or not W.IsShowing() then
+        return
+    end
+    local status = PartyAd.finder.status()
+    local leading = status.mode == "leading"
+    local active = leading or PartyAd.recruit_state ~= nil
+    local disabled
+    if not active then
+        disabled = status.mode == "seeking" and "Stop looking first, or use List in Finder to switch."
+            or PartyAd.get_purpose() == "" and "Choose a purpose or type your own first."
+            or not PartyAd.finder.can_lead() and "You need to be solo or lead a party."
+    end
+    ui.show(b .. "Session", not status.proposal and not state.confirm)
+    ui.show(b .. "Feedback", status.proposal ~= nil or state.confirm ~= nil)
+    ui.action(b .. "Session", active and "Stop recruiting" or "Start recruiting", disabled, active)
+    ui.refresh_tools(b)
+end
+
 function W.RefreshRecruit()
     if not state.built or not W.IsShowing() then
         return
     end
+    ui.member_count(b)
     local purpose = PartyAd.get_purpose_mode()
     local supported = false
     for _, activity in ipairs(PartyAd.finder.activities()) do
@@ -405,19 +684,23 @@ function W.RefreshRecruit()
         end
     end
     state.supported = supported
+    paw_refresh_assignments()
     local status = PartyAd.finder.status()
     local leading = status.mode == "leading"
-    local stop = leading and status.activity == purpose
     local offline = ui.connection()
-    if state.confirm ~= purpose or status.mode == "idle" or stop then
+    if state.confirm ~= purpose or status.mode ~= "seeking" then
         state.confirm = nil
     end
     local hint = offline or status.reason
     if not hint or hint == "" then
-        if status.pending then
+        if status.updating then
+            hint = "Updating: " .. ui.activity(status.activity)
+        elseif status.pending then
             hint = "Waiting for confirmation."
         elseif leading then
-            hint = (status.full and "Full. Auto-refill on." or "Recruiting: " .. ui.activity(status.activity))
+            hint = status.full and "Full. Watching for openings."
+                or status.paused and "Not recruiting"
+                or "Recruiting: " .. ui.activity(status.activity)
         elseif status.mode == "seeking" then
             hint = "Looking for a group."
         elseif supported then
@@ -433,32 +716,32 @@ function W.RefreshRecruit()
         #hint > 39 and "Check Finder status." or hint,
         offline and ui.muted or leading and ui.green or ui.ink
     )
-    local show_list = supported or leading
-    ui.show(b .. "List", show_list)
-    local label = not supported or stop
-    ui.action(
-        b .. "List",
-        label and "Delist group" or state.confirm and "Confirm switch" or "List in Finder",
-        not label
-            and (
-                not PartyAd.saved.use_finder and "Enable Finder in Find a group > Settings."
-                or offline
-                or status.pending
-            ),
-        purpose .. "/" .. status.mode
-    )
-    ui.text(
-        b .. "Feedback",
-        state.confirm and "Replace your current Finder listing?"
-            or (
-                leading and not stop and "Your listed activity differs from this purpose."
-                or (purpose == PartyAd.PURPOSE_CUSTOM_KEY and hint or "")
-            ),
-        ui.muted
-    )
+    local proposal = status.proposal
+    ui.show(b .. "CancelPurpose", proposal ~= nil)
+    ui.show(b .. "AdvertiseButton", proposal == nil)
+    ui.show(b .. "List", proposal ~= nil or (supported and not leading))
+    local label = state.confirm and "Confirm switch" or "List in Finder"
+    local question = state.confirm and "Replace your current Finder listing?"
+        or (purpose == PartyAd.PURPOSE_CUSTOM_KEY and hint or "")
+    local disabled
+    if proposal then
+        label = proposal.supported and "Change purpose" or "Delist and change"
+        local next_run = proposal.key == PartyAd.PURPOSE_CUSTOM_KEY and "Custom" or ui.activity(proposal.key)
+        question = ui.activity(purpose)
+            .. " to "
+            .. next_run
+            .. "?"
+            .. (proposal.supported and "" or "\nThis will delist your group.")
+        ui.action(b .. "CancelPurpose", "Cancel", false, proposal)
+    else
+        disabled = not PartyAd.saved.use_finder and "Enable Finder in Settings." or offline or status.pending
+    end
+    ui.action(b .. "List", label, disabled, proposal or purpose .. "/" .. label)
+    W.RefreshRecruitAction()
+    ui.text(b .. "Feedback", question, ui.muted)
     ui.text(
         b .. "Explain",
-        PartyAd.saved.use_detected_roles_for_needs and "Targets include you." or "Enter the roles you still need.",
+        PartyAd.saved.use_detected_roles_for_needs and "Role targets include you." or "Enter the roles you still need.",
         ui.muted
     )
     W.RefreshDiscovered()
@@ -472,29 +755,26 @@ function W.BuildRecruit()
     end
     ui.fill(b, "Base", 7, 24, 864, W.default_height - 39, 14, 15, 19)
     ui.make(b, "Edge", "FullResizeImage_DefaultFrame", 0, 25, 878, W.default_height - 25)
-    ui.header(b, 878, "Finder", W.ShowFinder, function()
-        paw_options(not state.options)
-    end, "Role detection, notes, chat and invitations.")
+    ui.header(b, W.default_width)
+    ui.bind(b .. "Close", nil, ui.close_hint)
     ui.fill(b, "Vertical", 418, 108, 1, 286, 68, 73, 82)
-    ui.label(b, "RecruitOnly", 32, 201, 369, "Only while Recruit players is open", ui.gold, ui.small)
-    ui.bind(
-        b .. "RecruitOnly",
-        nil,
-        "Switching tabs or minimizing pauses these three options. Finder listings stay active."
-    )
     ui.make(b, "Divider", "HorizontalResizeImage_DefaultSeparatorMiddle", 21, 401, 836, 8)
     ui.label(b, "Progress", 207, 111, 156, "", ui.ink, ui.font, "rightcenter")
     ui.image(b, "Privacy", 370, 111, 25)
     local function privacy_hint()
-        return (state.privacy or "Party visibility unknown.") .. "\nFinder listings are separate."
+        return (state.privacy or "Party visibility unknown.") .. "\nListing in Finder does not change party privacy."
     end
     ui.bind(b .. "Progress", nil, privacy_hint)
     ui.bind(b .. "Privacy", nil, privacy_hint)
     ui.label(b, "RoleHead", 34, 146, 100, "Role", ui.muted, ui.small, "leftcenter")
     ui.label(b, "GoalHead", 138, 146, 99, "Target", ui.muted, ui.small, "center")
     ui.label(b, "NeedHead", 326, 146, 66, "Need", ui.muted, ui.small, "center")
-    ui.bind(b .. "GoalHead", nil, "The number you want in your party. Manual requests count open spots.")
-    ui.bind(b .. "NeedHead", nil, "The roles your party still needs.")
+    ui.bind(b .. "GoalHead", nil, function()
+        return PartyAd.saved.use_detected_roles_for_needs
+                and "How many tanks, healers and DPS do you want? Count yourself too."
+            or "How many more tanks, healers and DPS do you need?"
+    end)
+    ui.bind(b .. "NeedHead", nil, "The roles shown in your party note, LFG ad and Finder listing.")
     for i, role in ipairs(counters) do
         local y = 171 + (i - 1) * 41
         ui.fill(b, role .. "Shade", 26, y, 372, 38, 23, 26, 32)
@@ -503,22 +783,48 @@ function W.BuildRecruit()
     ui.label(b, "Explain", 32, 362, 363, "", ui.muted, ui.small)
     ui.label(b, "Visibility", 441, 53, 406, "", ui.ink, ui.font)
     ui.bind(b .. "Visibility", nil, function()
-        return (state.hint or "") .. "\nUse List in Finder for supported activities. Public LFG ads are separate."
-    end)
-    ui.label(b, "Feedback", 28, 547, 371, "", ui.muted, ui.small, "left", 46)
-    ui.link(b, "Update", 636, 414, 110, "Update", W.OnUpdateNote, "Update the party note. You must lead the party.")
-    ui.link(b, "Clear", 750, 414, 100, "Clear", W.OnClearNote, "Clear the party note. Keep your Finder listing.")
-    ui.link(b, "List", 415, 557, 195, "List in Finder", function()
-        if not state.supported and PartyAd.finder.status().mode == "leading" then
-            PartyAd.finder.stop()
-            W.RefreshRecruit()
-        else
-            paw_list()
+        local status = PartyAd.finder.status()
+        if status.full and status.mode == "leading" then
+            return "If someone leaves, Finder lists the open role. You send the invite."
         end
-    end, "Closing the window keeps you listed. Delist to stop. Public LFG ads are separate.")
+        return (state.hint or "") .. "\nUse Advertise in LFG to post a public ad."
+    end)
+    ui.label(b, "Feedback", 28, 547, 303, "", ui.muted, ui.small, "left", 46)
+    ui.button(b, "Session", 28, 547, 233, "Start recruiting", paw_recruit, function()
+        if PartyAd.recruit_state or PartyAd.finder.status().mode == "leading" then
+            return ui.stop_hint()
+        end
+        return "Start the enabled recruiting tools."
+    end)
+    ui.link(
+        b,
+        "Update",
+        636,
+        414,
+        110,
+        "Update",
+        W.OnUpdateNote,
+        "Update your open party's /partynote with the roles you need."
+    )
+    ui.link(b, "Clear", 750, 414, 100, "Clear", W.OnClearNote, "Clear /partynote for your party.")
+    ui.link(b, "List", 342, 557, 195, "List in Finder", paw_list, function()
+        local status = PartyAd.finder.status()
+        if status.proposal then
+            return status.proposal.supported and "Switch your Finder listing to the new activity."
+                or "This activity is unavailable in Finder. Changing it ends your listing."
+        elseif status.mode == "seeking" then
+            return state.confirm and "Replace your solo listing with a group listing."
+                or "Review the switch to recruiting."
+        end
+        return "Start recruiting and show your open roles in Finder."
+    end)
+    ui.button(b, "CancelPurpose", 617, 547, 233, "Cancel", function()
+        PartyAd.finder.status().proposal = nil
+        W.RefreshAll()
+    end, "Cancel the activity change.")
     paw_discovered_rows()
     ui.text(b .. "TitleBarText", "PartyAd " .. PartyAd.VERSION, ui.gold)
-    for _, key in ipairs({ "PreviewLabel", "AdvertisePreviewLabel", "TargetsLabel", "OptionsLabel" }) do
+    for _, key in ipairs({ "PreviewLabel", "AdvertisePreviewLabel", "TargetsLabel" }) do
         LabelSetTextColor(b .. key, ui.gold[1], ui.gold[2], ui.gold[3])
     end
     LabelSetTextColor(b .. "CurrentColumnLabel", ui.muted[1], ui.muted[2], ui.muted[3])
@@ -527,14 +833,15 @@ function W.BuildRecruit()
         LabelSetTextColor(b .. role .. "Value", 223, 227, 234)
         LabelSetTextColor(b .. role .. "CurrentValue", 223, 227, 234)
     end
-    paw_options(false)
     state.built = true
 end
 
 function W.ResetRecruit()
-    state.confirm = nil
+    W.roster_rows = nil
+    PartyAd.finder.status().proposal = nil
+    state.confirm, state.correcting, state.right_click = nil, nil, nil
     state.chat_only, state.page = false, 1
-    if state.built then
-        paw_options(false)
+    if state.assigned then
+        paw_refresh_assignments(true)
     end
 end

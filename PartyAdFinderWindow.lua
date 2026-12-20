@@ -3,32 +3,48 @@
 local W = PartyAdWindow
 local ui = W.ui
 local f = ui.finder
-local g, a, p = f .. "Group", f .. "Setup", f .. "Lineup"
+local g, p = f .. "Group", f .. "Lineup"
 local PAGE_SIZE = 5
+local WHO_LABEL = "Who's LFG"
+local SUGGESTED = "Suggested group"
 local view = { page = 1, pages = 1, rows = {}, count = 0 }
-local durations = { 5, 10, 15, 30, 45, 60, 90, 120, 150, 180, 210, 240 }
-local chat_labels = { all = "All", basic = "Start / stop", off = "Off" }
 local role_order = { "T", "H", "D" }
 local lead_roles = { T = "a tank", H = "a healer", D = "DPS" }
-local ENABLE_HINT = "Check Enable Finder to use these settings."
+
+-- Use activity keys because the two factions have different dungeon lists.
+local activity_hints = {
+    dng_dragonback_pass = "Tier 1 dungeon. Pick up the three boss quests in Ekrund for the Protector's set.",
+    dng_altdorf_sewers = "Order dungeon in Altdorf. The five boss quests reward Keeper's gear.",
+    dng_sacellum = "Destruction dungeon in the Inevitable City. The five boss quests reward Keeper's gear.",
+    dng_silver_falls_pass = "Tier 3 Order dungeon. Bosses and their quests reward Oathkeeper gear.",
+    dng_blood_river_canyon = "Tier 3 Destruction dungeon. Bosses and their quests reward Oathkeeper gear.",
+    q_beastlord = "Pick up Beastlord hunts at Tier 4 warcamps. Kill enemy players, then hunt down the boss.",
+    dng_gunbad = "Complete the boss quests for Redeye gear. You can also spend Redeye Relics at the entrance.",
+    dng_sigmar_crypts = "Order's city dungeon for Sentinel gear. Pick up the boss quests before you start.",
+    dng_bilerot_burrows = "Destruction's city dungeon for Sentinel gear. Pick up the boss quests before you start.",
+    dng_hunters_vale = "The Vale-Walker quests require both dungeon bosses and enemy player kills.",
+    dng_bastion_stair = "Bosses drop Bloodlord gear. The cloak and ring come from quests.",
+    dng_lost_vale = "Boss quests offer three versions of Darkpromise gear. Broken pieces can be repaired into any version.",
+}
 
 -- Time and presentation.
-local function paw_duration(minutes)
+function W.DurationLabel(minutes)
     if minutes < 60 then
         return minutes .. " min"
     end
     return math.floor(minutes / 60) .. "h" .. (minutes % 60 > 0 and " " .. (minutes % 60) .. "m" or "")
 end
 
+-- The icon and the visible view share one formatted clock value.
+local last_stamp, last_label
 function W.TimeLabel(status)
-    if status.mode == "idle" then
-        return paw_duration(PartyAd.saved.finder_minutes)
-    end
     local sec = math.max(0, math.floor(status.remaining or 0))
-    if sec >= 3600 then
-        return paw_duration(math.ceil(sec / 60))
+    local stamp = status.mode == "idle" and -PartyAd.saved.finder_minutes or sec >= 3600 and -math.ceil(sec / 60) or sec
+    if stamp ~= last_stamp then
+        last_stamp = stamp
+        last_label = stamp < 0 and W.DurationLabel(-stamp) or string.format("%d:%02d", math.floor(sec / 60), sec % 60)
     end
-    return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
+    return last_label
 end
 
 local function paw_tick(s)
@@ -36,9 +52,8 @@ local function paw_tick(s)
     local seconds = idle and PartyAd.saved.finder_minutes * 60 or s.remaining or 0
     local reason = view.unavailable
     ui.text(f .. "Time", W.TimeLabel(s), reason and ui.dim or seconds <= 300 and ui.gold or ui.ink)
-    ui.action(f .. "Less", "-5 min", reason or seconds <= 300)
-    ui.action(f .. "More", "+5 min", reason or seconds >= 14400)
-    if not view.setup and not view.lineup then
+    ui.timer_actions(f, seconds, reason)
+    if not W.settings_draft and not view.lineup then
         for i = 1, view.count do
             ui.text(g .. i .. "Age", ui.age(view.rows[i]))
         end
@@ -64,58 +79,28 @@ function W.AdjustTime(delta)
     W.RefreshFinder("status")
 end
 
-local function paw_toggle_setup()
-    local s = PartyAd.saved
-    if view.setup then
-        view.setup = nil
-    else
-        view.setup = {
-            minutes = s.finder_minutes,
-            chat = s.finder_chat,
-            reminder = s.finder_reminder,
-            enabled = s.use_finder,
-            saved_enabled = s.use_finder,
-            launcher = s.finder_launcher,
-            alerts = s.finder_lead_alerts,
-            reset = false,
-        }
-    end
-    view.confirm = nil
-    W.DrawFinder()
+-- Keep unapproved edits out of saved preferences, party suggestions and renewals.
+local function paw_picks()
+    return view.edit or PartyAd.saved
 end
 
-function W.ShowFinderSettings()
-    if not W.FinderShowing() then
-        W.ShowFinder()
+local function paw_same_picks(roles, choices, other_roles, other)
+    if roles ~= other_roles then
+        return false
     end
-    if not view.setup then
-        paw_toggle_setup()
+    for _, item in ipairs(PartyAd.finder.activities()) do
+        if (choices[item.key] == true) ~= (other[item.key] == true) then
+            return false
+        end
     end
+    return true
 end
 
-local function paw_save()
-    local draft = view.setup
-    local F = PartyAd.finder
-    if
-        draft.enabled
-        and not ui.report(F.configure(draft.minutes, draft.reset, draft.chat, draft.reminder, draft.alerts))
-    then
-        return
-    end
-    PartyAd.saved.finder_launcher = draft.launcher
-    WindowSetShowing(ui.launcher, draft.launcher)
-    if draft.enabled ~= PartyAd.saved.use_finder then
-        ui.report(F.set_enabled(draft.enabled))
-    end
-    view.setup = nil
-    W.RefreshFinder("status")
-end
-
--- Activity names inspect the lineup. Only checkboxes change the shortlist.
 local function paw_selection()
     local count, first = 0, nil
+    local choices = paw_picks().finder_activities
     for _, item in ipairs(PartyAd.finder.activities()) do
-        if PartyAd.saved.finder_activities[item.key] then
+        if choices[item.key] then
             count = count + 1
             first = first or item.key
         end
@@ -123,14 +108,63 @@ local function paw_selection()
     return count, first
 end
 
-local function paw_change(role, index)
-    local F = PartyAd.finder
-    if view.setup or F.status().mode == "leading" then
+local function paw_edit_choices(roles, choices)
+    local F, saved = PartyAd.finder, PartyAd.saved
+    view.confirm = nil
+    if F.status().mode == "seeking" then
+        view.lineup, view.plan = false, nil
+        if paw_same_picks(roles, choices, saved.finder_roles, saved.finder_activities) then
+            view.edit = nil
+        else
+            view.edit = { finder_roles = roles, finder_activities = choices }
+        end
+    else
+        if not next(choices) then
+            view.focus, view.lineup, view.scope = nil, false, nil
+        end
+        ui.report(F.set_choices(roles, choices))
+    end
+    W.DrawFinder()
+end
+
+-- Move only the chosen role. Preserve the order of the other offers.
+local function paw_prefer(role)
+    if not role or W.settings_draft or view.unavailable or PartyAd.finder.status().mode == "leading" then
         return
     end
-    local roles = PartyAd.saved.finder_roles or ""
+    local picks = paw_picks()
+    local roles = picks.finder_roles
+    local pos = roles:find(role, 1, true)
+    if pos and pos > 1 then
+        paw_edit_choices(role .. roles:gsub(role, ""), picks.finder_activities)
+    end
+end
+
+function W.OnPreferRole()
+    W.ClearWidgetTip()
+    paw_prefer(SystemData.ActiveWindow.name:match("Role([THD])"))
+end
+
+local function paw_toggle_all()
+    -- One settings update and one scheduled offer for the entire catalogue.
     local choices = {}
-    for key, selected in pairs(PartyAd.saved.finder_activities) do
+    if not view.all_selected then
+        for _, item in ipairs(PartyAd.finder.activities()) do
+            choices[item.key] = true
+        end
+    end
+    paw_edit_choices(paw_picks().finder_roles, choices)
+end
+
+local function paw_change(role, index)
+    local F = PartyAd.finder
+    if W.settings_draft or F.status().mode == "leading" then
+        return
+    end
+    local picks = paw_picks()
+    local roles = picks.finder_roles or ""
+    local choices = {}
+    for key, selected in pairs(picks.finder_activities) do
         choices[key] = selected
     end
     if role then
@@ -151,27 +185,48 @@ local function paw_change(role, index)
             view.focus = nil
         end
     end
-    view.confirm = nil
-    ui.report(F.set_choices(roles, choices))
-    W.DrawFinder()
+    paw_edit_choices(roles, choices)
 end
 
 local function paw_view(index)
-    local item = PartyAd.finder.activities()[index]
-    if not item or view.setup then
+    local F = PartyAd.finder
+    local item = F.activities()[index]
+    if not item or W.settings_draft or view.unavailable then
         return
     end
-    view.focus = item.key
-    view.players = false
-    view.lineup = true
+    local selected = PartyAd.saved.finder_activities[item.key]
+    local volunteers = F.activity_counts()[item.key]
+    if not selected and not volunteers then
+        return
+    end
+    -- An unchecked run is a read-only list of volunteers, never a proposal
+    -- that assumes the local player intends to join.
+    if view.edit or not selected or (volunteers and F.status().mode ~= "seeking") then
+        view.scope, view.players, view.lineup = item.key, true, false
+    else
+        view.focus, view.scope, view.players, view.lineup = item.key, nil, false, true
+    end
+    view.page = 1
     view.confirm = nil
     W.DrawFinder()
+end
+
+local function paw_suggestion_hint()
+    if not view.focus then
+        return "Choose an activity to see a suggested group."
+    end
+    local activity = ui.activity(view.focus)
+    if PartyAd.finder.status().mode == "idle" then
+        return "List yourself for " .. activity .. " to see a suggested group."
+    end
+    return "See who could form a group with you for " .. activity .. "."
 end
 
 local function paw_toggle_groups()
     view.confirm = nil
     view.players = false
-    view.lineup = not view.lineup
+    view.lineup = not view.scope and not view.lineup
+    view.scope, view.page = nil, 1
     if view.lineup and not PartyAd.saved.finder_activities[view.focus] then
         local _, key = paw_selection()
         view.focus = key
@@ -181,14 +236,15 @@ end
 
 local function paw_toggle_players()
     view.confirm = nil
-    view.lineup, view.players, view.page = false, not view.players, 1
+    view.lineup, view.players, view.page = false, view.scope ~= nil or not view.players, 1
+    view.scope = nil
     W.DrawFinder()
 end
 
 -- Explicit actions. A different role assignment invalidates the first click.
 local function paw_primary()
-    if view.setup then
-        paw_save()
+    if W.settings_draft then
+        W.SaveSettings()
         return
     end
     local F = PartyAd.finder
@@ -200,7 +256,13 @@ local function paw_primary()
     if ui.connection() then
         return
     end
-    if status.mode == "idle" then
+    if view.edit then
+        local draft = view.edit
+        view.edit = nil
+        if status.mode == "seeking" then
+            ui.report(F.set_choices(draft.finder_roles, draft.finder_activities))
+        end
+    elseif status.mode == "idle" then
         ui.report(F.seek())
     elseif not view.lineup then
         paw_toggle_groups()
@@ -221,16 +283,20 @@ local function paw_primary()
 end
 
 local function paw_stop()
-    if view.setup then
-        paw_toggle_setup()
+    if W.settings_draft then
+        W.CancelSettings()
         return
     end
     view.confirm = nil
-    PartyAd.finder.stop()
+    if view.edit then
+        view.edit, view.focus = nil, nil
+    else
+        PartyAd.finder.stop()
+    end
     W.DrawFinder()
 end
 
--- Use the same five slots for both lists. A confirmed solo listing gets a
+-- Use the same five slots for both lists. A confirmed listing gets a
 -- non-interactive first row so the player can check what others see.
 local function paw_player(slot, row)
     local roles = #row.roles == 3 and "Any role" or ui.role_text(row.roles)
@@ -256,10 +322,10 @@ local function paw_groups()
         return
     end
     local players = view.players
-    local rows = players and PartyAd.finder.players() or PartyAd.finder.groups()
-    local mine = players and ui.personal()
+    local rows = players and PartyAd.finder.players(view.scope) or PartyAd.finder.groups()
+    local mine = not view.scope and ui.personal(not players)
     local total = #rows + (mine and 1 or 0)
-    ui.text(g .. "Heading", players and "All players" or "Groups", ui.gold)
+    ui.text(g .. "Heading", view.scope and WHO_LABEL or players and "All players" or "Groups", ui.gold)
     view.pages = math.max(1, math.ceil(total / PAGE_SIZE))
     view.page = math.min(view.page, view.pages)
     local multiple = view.pages > 1
@@ -274,20 +340,33 @@ local function paw_groups()
     elseif players then
         ui.text(g .. "Totals", total .. " looking")
     else
-        local full = 0
+        local full = mine and mine.size == 6 and 1 or 0
+        local paused = mine and mine.size < 6 and mine.openings == 0 and 1 or 0
         for i = 1, #rows do
-            if rows[i].openings == 0 then
+            if rows[i].size == 6 then
                 full = full + 1
+            elseif rows[i].openings == 0 then
+                paused = paused + 1
             end
         end
-        ui.text(g .. "Totals", (#rows - full) .. " open  /  " .. full .. " full")
+        local open = total - full - paused
+        ui.text(
+            g .. "Totals",
+            paused > 0 and open .. " open / " .. paused .. " idle / " .. full .. " full"
+                or open .. " open  /  " .. full .. " full"
+        )
     end
     local start = (view.page - 1) * PAGE_SIZE
     local visible = math.min(PAGE_SIZE, total - start)
     view.count = visible
     ui.show(g .. "Empty", visible == 0)
     if visible == 0 then
-        ui.text(g .. "Empty", players and "No players looking yet." or "Listening for group listings...")
+        ui.text(
+            g .. "Empty",
+            view.scope and "Nobody is looking for this activity right now."
+                or players and "No players looking yet."
+                or "Listening for group listings..."
+        )
     end
     for i = 1, PAGE_SIZE do
         local idx = start + i
@@ -296,7 +375,7 @@ local function paw_groups()
         view.rows[i] = row
         ui.show(slot, row ~= nil)
         if row then
-            local full = not players and row.openings == 0
+            local inactive = not players and row.openings == 0
             ui.portrait(slot .. "Icon", row)
             ui.show(slot .. "Title", not players)
             ui.show(slot .. "Name", not players)
@@ -308,22 +387,21 @@ local function paw_groups()
             if players then
                 paw_player(slot, row)
             else
-                ui.text(slot .. "Title", ui.activity(row.activity), full and ui.dim or ui.ink)
-                ui.text(slot .. "Name", ui.fit(slot .. "Name", row.name, 125), full and ui.dim or ui.muted)
-                ui.text(slot .. "Size", row.size .. "/6", full and ui.dim or ui.gold)
+                ui.text(slot .. "Title", ui.activity(row.activity), inactive and ui.dim or ui.ink)
+                ui.text(
+                    slot .. "Name",
+                    ui.fit(slot .. "Name", row.name, 125),
+                    row.mine and ui.gold or inactive and ui.dim or ui.muted
+                )
+                ui.text(slot .. "Size", row.size .. "/6", inactive and ui.dim or ui.gold)
                 ui.text(
                     slot .. "Need",
-                    full and "Full" or ui.needs(row.needs, row.openings),
-                    full and ui.dim or row.match and ui.green or ui.ink
+                    inactive and (row.size == 6 and "Full" or "Not recruiting") or ui.needs(row.needs, row.openings),
+                    inactive and ui.dim or row.match and ui.green or ui.ink
                 )
             end
-            ui.show(slot .. "Action", not full)
-            ui.action(
-                slot .. "Action",
-                row.mine and "You" or "Whisper",
-                full or row.stale or row.mine,
-                row.name .. "/" .. (row.activity or "player") .. "/" .. (row.id or "")
-            )
+            ui.show(slot .. "Action", not inactive or row.mine == true)
+            ui.action(slot .. "Action", row.mine and "You" or "Whisper", inactive or row.stale or row.mine, row)
         end
     end
 end
@@ -344,7 +422,7 @@ local function paw_review()
     if not activity or not selected[activity] then
         note = "Check this activity to include it."
     elseif not plan then
-        note = "List yourself to see a suggested lineup."
+        note = "List yourself to see who could join you."
     elseif plan.ready then
         note = "Confirm to lead as "
             .. lead_roles[plan.own_role]
@@ -379,70 +457,54 @@ local function paw_review()
     end
 end
 
-local function paw_setup()
-    local s = view.setup
-    local live = PartyAd.finder.status().mode ~= "idle"
-    -- A manual channel leave or slash command can change Finder while
-    -- Settings is open. Saving unrelated preferences must not undo it.
-    if s.saved_enabled ~= PartyAd.saved.use_finder then
-        s.saved_enabled, s.enabled = PartyAd.saved.use_finder, PartyAd.saved.use_finder
-    end
-    local off = not s.enabled and ENABLE_HINT
-    local quiet = off or (s.chat ~= "all" and "Set Chat to All to receive these notices.")
-    ui.text(a .. "Heading", "Availability", off and ui.dim or ui.gold)
-    ui.text(a .. "Info", "How long should a new listing last?", off and ui.dim or ui.ink)
-    for i, value in ipairs(durations) do
-        ui.show(a .. "Selected" .. i, s.enabled and s.minutes == value)
-        ui.action(a .. "Duration" .. i, paw_duration(value), off, nil, s.minutes == value and ui.gold or ui.blue)
-    end
-    ui.text(a .. "Minutes", s.minutes .. " minutes", off and ui.dim or ui.gold)
-    ui.action(a .. "Less", "-5 min", off or s.minutes <= 5)
-    ui.action(a .. "More", "+5 min", off or s.minutes >= 240)
-    ui.action(a .. "Chat", "Chat: " .. chat_labels[s.chat], off)
-    ui.action(a .. "Reminder", "Reminder: " .. (s.reminder == 0 and "Off" or s.reminder .. " min"), quiet)
-    ui.show(a .. "Reset", live)
-    ui.show(a .. "ResetLabel", live)
-    ui.show(a .. "Future", not live)
-    ui.text(a .. "Future", "Applies to your next listing.", off and ui.dim or ui.muted)
-    ui.checkbox(a .. "Reset", s.reset, off)
-    ui.checkbox(a .. "LauncherToggle", s.launcher)
-    ui.checkbox(a .. "FinderToggle", s.enabled)
-    ui.checkbox(a .. "Notify", s.alerts, quiet)
-    ui.text(
-        f .. "SetupNotice",
-        off and (live and "Saving will stop your listing." or "Party notes and LFG ads still work.")
-            or "Only you see reminders.",
-        not s.enabled and live and ui.gold or ui.muted
-    )
-end
-
 -- Separate the clock-only path from structural and player-triggered updates.
 function W.DrawFinder(time_only)
     local F = PartyAd.finder
     local s = F.status()
     if time_only then
-        paw_tick(s)
+        if not W.settings_draft then
+            paw_tick(s)
+        end
         return
     end
-    local setting = view.setup ~= nil
+    local setting = W.settings_draft ~= nil
+    ui.member_count(f)
     local leading = s.mode == "leading"
     local idle = s.mode == "idle"
     local channel = PartyAd.get_finder_channel_state()
     local reason = ui.connection()
     view.off = channel.enabled == false
     view.unavailable = view.off and ui.finder_off_hint or reason
-    if view.unavailable then
-        view.lineup, view.players, view.plan, view.confirm = false, false, nil, nil
+    if s.mode ~= "seeking" or view.unavailable then
+        view.edit = nil
     end
-    local status = idle and "Browsing" or leading and (s.full and "Full" or "Recruiting") or "Looking"
+    if view.unavailable then
+        view.lineup, view.players, view.plan, view.confirm, view.scope = false, false, nil, nil, nil
+    elseif not view.edit and view.scope and s.mode == "seeking" and PartyAd.saved.finder_activities[view.scope] then
+        view.focus, view.scope, view.players, view.lineup = view.scope, nil, false, true
+    end
+    local live = s.mode == "seeking" and s.confirmed and s.own
+    local picks = paw_picks()
+    local choices, roles = picks.finder_activities, picks.finder_roles or ""
+    local editing = view.edit and not setting
+    local updating = live and not view.edit and not paw_same_picks(roles, choices, live.roles, live.selected)
+    local status = idle and "Browsing"
+        or leading and (s.full and "Full" or s.paused and "Not recruiting" or "Recruiting")
+        or "Looking"
     if reason then
         status = view.off and "Finder off" or "Offline"
+    elseif s.updating then
+        status = "Updating..."
     elseif s.pending then
         status = "Listing..."
     elseif not idle and not s.confirmed then
         status = "Unconfirmed"
+    elseif updating then
+        status = "Updating..."
+    elseif editing then
+        status = "Editing listing"
     end
-    ui.text(f .. "Status", status, reason and ui.gold or ui.green)
+    ui.text(f .. "Status", status, (reason or editing or updating) and ui.gold or ui.green)
     ui.show(f .. "More", not setting)
     ui.show(f .. "Less", not setting)
     ui.show(f .. "Stop", not idle or setting)
@@ -454,9 +516,17 @@ function W.DrawFinder(time_only)
     ui.show(f .. "Retry", not setting and channel.state == "failed")
     ui.show(g, not setting and not view.lineup)
     ui.show(p, not setting and view.lineup)
-    ui.show(a, setting)
+    W.SetSettingsVisible(setting)
+    if setting then
+        view.confirm = nil
+        W.DrawSettings()
+        ui.action(f .. "Stop", "Cancel", false, "setup")
+        return
+    end
     local count, first = paw_selection()
-    local roles = PartyAd.saved.finder_roles or ""
+    if leading and not choices[s.activity] then
+        count = count + 1
+    end
     local activities = F.activities()
     if not view.focus then
         view.focus = first
@@ -464,37 +534,49 @@ function W.DrawFinder(time_only)
     ui.text(f .. "RoleTitle", "Roles", reason and ui.dim or ui.gold)
     ui.text(f .. "ActTitle", "Activities", reason and ui.dim or ui.gold)
     ui.text(f .. "Count", count .. " selected", reason and ui.dim or ui.muted)
-    local locked = view.unavailable or setting or leading
+    local locked = view.unavailable
+        or (leading and "You are recruiting. Change your group's activity in Recruit players.")
+    local multiple = #roles > 1 and not locked
+    ui.show(f .. "RoleHint", multiple)
+    local counts = not view.unavailable and F.activity_counts()
+    view.all_selected = count > 0 and count == #activities
+    local bulk = view.all_selected and "Clear all" or "Select all"
+    ui.action(f .. "SelectAll", bulk, locked or #activities == 0, bulk)
     for _, role in ipairs(role_order) do
         local key = f .. "Role" .. role
-        ui.checkbox(key, roles:find(role, 1, true) ~= nil, locked)
+        local pos = roles:find(role, 1, true)
+        ui.show(key .. "Tile", multiple)
+        ui.show(key .. "Live", live and live.roles:find(role, 1, true) ~= nil or false)
+        ui.checkbox(key, pos ~= nil, locked)
+        ui.show(key .. "Star", multiple and pos ~= nil)
+        if multiple and pos then
+            ui.preference_star(key .. "Star", pos == 1)
+        end
     end
     for i = 1, 9 do
         local item = activities[i]
         local key = f .. "Activity" .. i
         ui.show(key .. "Check", item ~= nil)
         ui.show(key .. "Name", item ~= nil)
+        local group_run = item and leading and s.activity == item.key
+        local on = item ~= nil and (choices[item.key] == true or group_run == true)
+        ui.show(key .. "Live", (group_run and s.confirmed) or (item and live and live.selected[item.key]) or false)
+        local show_who = item ~= nil and ((on and not locked and not editing) or (counts and counts[item.key] ~= nil))
+        ui.show(key .. "Lineup", show_who)
         if item then
-            local on = PartyAd.saved.finder_activities[item.key] == true
-            ui.checkbox(key .. "Check", on, locked)
-            local focused = not setting and view.lineup and item.key == view.focus
+            ui.checkbox(key .. "Check", on, view.unavailable or leading)
+            local focused = item.key == view.scope or (view.lineup and item.key == view.focus)
             ui.action(
                 key .. "Name",
                 item.text,
-                view.unavailable or setting,
-                nil,
+                view.unavailable or leading,
+                item.key,
                 focused and ui.gold or on and ui.ink or ui.muted
             )
-            ui.show(key .. "Marker", focused)
-        else
-            ui.show(key .. "Marker", false)
+            if show_who then
+                ui.action(key .. "Lineup", WHO_LABEL, false, item.key, focused and ui.gold or ui.blue)
+            end
         end
-    end
-    if setting then
-        paw_setup()
-        ui.action(f .. "Start", "Save settings", false, "setup")
-        ui.action(f .. "Stop", "Cancel", false, "setup")
-        return
     end
     if view.lineup then
         paw_review()
@@ -502,37 +584,71 @@ function W.DrawFinder(time_only)
         paw_groups()
     end
     paw_tick(s)
+    local valid = count > 0 and roles ~= ""
+    ui.action(
+        f .. "Players",
+        view.players and not view.scope and "Browse groups" or "All players",
+        view.unavailable,
+        view.scope or view.players
+    )
+    if editing then
+        local prompt = live and "Green shows your live listing. Apply to update it." or "Apply to update your listing."
+        if not valid then
+            prompt = count == 0 and "No activities selected. Stop looking?" or "No roles selected. Stop looking?"
+        elseif live and multiple and roles:sub(1, 1) ~= live.roles:sub(1, 1) then
+            prompt = "Change preference from "
+                .. ui.roles[live.roles:sub(1, 1)]
+                .. " to "
+                .. ui.roles[roles:sub(1, 1)]
+                .. "?"
+        end
+        ui.text(f .. "Hint", prompt, ui.gold)
+        ui.action(f .. "Start", valid and "Apply" or "Confirm stop", false, view.edit)
+        ui.action(f .. "Stop", "Cancel", false, view.edit)
+        return
+    end
     local hint = reason or s.reason
     if not hint or hint == "" then
-        if leading then
+        if view.scope then
+            local activity = ui.activity(view.scope)
+            hint = (leading or PartyAd.saved.finder_activities[view.scope])
+                    and "Players looking for " .. activity .. "."
+                or "Check " .. activity .. " to include it in your listing."
+        elseif leading then
             hint = s.full and "Full. Finder reopens vacancies." or "Manage your listing in Recruit."
         elseif view.confirm then
             hint = "Replace your solo listing and lead this group?"
         elseif view.players then
             hint = "All activities. Hover a player for the full list."
         elseif idle then
-            hint = "Find Group lists you for the checked runs."
+            hint = "Find Group lists you for the activities you ticked."
         else
             hint = "You stay listed when you close this window."
         end
     end
     ui.text(f .. "Hint", hint, reason and ui.gold or ui.muted)
     local plan = view.plan
-    local valid = count > 0 and roles ~= ""
-    local blocked = not leading and (reason ~= nil or s.pending or not valid)
+    local blocked = not leading
+        and (
+            reason
+            or (s.pending and "Waiting for Finder to confirm your listing.")
+            or (not valid and "Choose at least one role and one activity.")
+        )
     local label = "Find Group"
     if leading then
         label = "View my party"
+    elseif view.scope and idle and not PartyAd.saved.finder_activities[view.scope] then
+        blocked = "Check this activity before listing for it."
     elseif not idle then
         if not view.lineup then
-            label = "View lineup"
+            label = view.scope and "Browse groups" or SUGGESTED
         else
             label = view.confirm and "Confirm and lead" or "Start this group"
             blocked = blocked
-                or not plan
-                or not plan.ready
-                or not s.confirmed
-                or not PartyAd.saved.finder_activities[view.focus]
+                or (not plan and "Choose an activity to see who is looking.")
+                or (not plan.ready and (plan.reason or "You still need players for this group."))
+                or (not s.confirmed and "Wait for Finder to confirm your listing.")
+                or (not PartyAd.saved.finder_activities[view.focus] and "List yourself for this activity first.")
         end
     end
     ui.action(
@@ -541,95 +657,11 @@ function W.DrawFinder(time_only)
         not leading and view.unavailable or blocked,
         s.mode .. "/" .. label .. "/" .. (view.focus or "")
     )
-    ui.action(f .. "Stop", leading and "Delist group" or "Stop Looking", false, s.mode)
-    ui.action(f .. "Browse", view.lineup and "Browse groups" or "View lineup", view.unavailable)
-    ui.action(f .. "Players", view.players and "Browse groups" or "All players", view.unavailable, view.players)
+    ui.action(f .. "Stop", leading and "Stop recruiting" or "Stop Looking", false, s.mode)
+    ui.action(f .. "Browse", (view.lineup or view.scope) and "Browse groups" or SUGGESTED, view.unavailable)
 end
 
 -- Build page controls only on first use.
-local function paw_build_setup()
-    ui.make(f, "Setup", "Panel", 427, 99, 434, 433, true)
-    ui.label(f, "SetupNotice", 29, 557, 378, "", ui.muted, ui.small, "leftcenter")
-    ui.label(a, "Heading", 12, 5, 406, "Availability", ui.gold, ui.heading, "left", 31)
-    ui.label(a, "Info", 12, 40, 413, "How long should a new listing last?", ui.ink)
-    for i, value in ipairs(durations) do
-        local x, y = 12 + ((i - 1) % 4) * 103, 70 + math.floor((i - 1) / 4) * 35
-        local minutes = value
-        ui.fill(a, "Selected" .. i, x, y, 100, 32, 46, 57, 72)
-        ui.link(a, "Duration" .. i, x, y + 5, 100, paw_duration(value), function()
-            view.setup.minutes = minutes
-            paw_setup()
-        end)
-    end
-    local function step(delta)
-        view.setup.minutes = math.min(240, math.max(5, view.setup.minutes + delta))
-        paw_setup()
-    end
-    ui.link(a, "Less", 10, 188, 100, "-5 min", function()
-        step(-5)
-    end)
-    ui.label(a, "Minutes", 112, 185, 211, "", ui.gold, ui.heading, "center", 31)
-    ui.link(a, "More", 318, 188, 100, "+5 min", function()
-        step(5)
-    end)
-    ui.make(a, "Separator", "HorizontalResizeImage_DefaultSeparatorMiddle", 10, 219, 415, 8)
-    local function toggle(field)
-        return function()
-            view.setup[field] = not view.setup[field]
-            paw_setup()
-        end
-    end
-    ui.label(a, "Future", 15, 236, 390, "Applies to your next listing.", ui.muted, ui.small)
-    ui.check(
-        a,
-        "Reset",
-        15,
-        235,
-        389,
-        "Also reset the current timer",
-        toggle("reset"),
-        "Apply this duration to your current listing."
-    )
-    ui.link(a, "Chat", 6, 273, 188, "", function()
-        view.setup.chat = ({ all = "basic", basic = "off", off = "all" })[view.setup.chat]
-        paw_setup()
-    end, "Choose private notices. No public chat posts.")
-    ui.link(a, "Reminder", 200, 273, 223, "", function()
-        view.setup.reminder = ({ [0] = 15, [15] = 30, [30] = 60, [60] = 0 })[view.setup.reminder]
-        paw_setup()
-    end, "Choose the interval between private reminders.")
-    ui.check(
-        a,
-        "Notify",
-        15,
-        313,
-        394,
-        "Tell me when I could lead",
-        toggle("alerts"),
-        "Show a private notice when six players fit."
-    )
-    ui.check(
-        a,
-        "LauncherToggle",
-        15,
-        353,
-        394,
-        "Show movable PartyAd icon",
-        toggle("launcher"),
-        "Click the icon to open PartyAd. Drag it to move it.\nIf you hide it, use /partyad finder to open Settings."
-    )
-    ui.check(
-        a,
-        "FinderToggle",
-        15,
-        393,
-        397,
-        "Enable Finder",
-        toggle("enabled"),
-        "Finder uses one chat slot for PartyAdFinder. Members can see who joined.\nTurning it off stops your listing. Party notes and public LFG ads still work."
-    )
-end
-
 local function paw_build_groups()
     ui.make(f, "Group", "Panel", 427, 99, 434, 388, true)
     ui.label(g, "Heading", 14, 5, 155, "Groups", ui.gold, ui.heading, "left", 31)
@@ -672,9 +704,13 @@ local function paw_build_groups()
                 .. "\n"
                 .. ui.activity(row.activity)
                 .. "  /  "
-                .. (row.openings == 0 and "Full. Vacancies reopen automatically." or "Needs " .. ui.needs(row.needs))
+                .. (
+                    row.size == 6 and "Full. Check back if a spot opens."
+                    or row.openings == 0 and "The leader isn't asking for any roles."
+                    or "Needs " .. ui.needs(row.needs)
+                )
         end)
-        ui.bind(slot .. "Age", nil, "Time since the latest update, including renewals.")
+        ui.bind(slot .. "Age", nil, "Time since the last Finder update. Listings refresh automatically.")
         ui.link(slot, "Action", 321, 8, 95, "Whisper", function()
             local row = view.rows[index]
             if row and not row.mine and (view.players or row.openings > 0) and not row.stale then
@@ -683,9 +719,9 @@ local function paw_build_groups()
         end, function()
             local row = view.rows[index]
             if row and row.mine then
-                return "Your Finder listing."
+                return row.activity and "Your group listing." or "Your Finder listing."
             end
-            return "Open a whisper."
+            return view.players and "Whisper this player." or "Whisper the group leader."
         end)
     end
 end
@@ -695,7 +731,7 @@ local function paw_build_lineup()
     ui.label(p, "Heading", 13, 5, 291, "", ui.gold, ui.heading, "left", 32)
     ui.label(p, "Count", 299, 8, 119, "", ui.green, ui.font, "right")
     ui.label(p, "Note", 13, 45, 405, "", ui.muted, ui.small, "left", 48)
-    ui.bind(p .. "Count", nil, "Players who could fill these roles. Invitations are manual.")
+    ui.bind(p .. "Count", nil, "Players who could form a group with you. Nobody has been invited.")
     for i = 1, 6 do
         local index = i
         local slot = ui.make(p, tostring(i), "Panel", 10, 94 + (i - 1) * 49, 416, 45, true)
@@ -712,7 +748,8 @@ local function paw_build_lineup()
 end
 
 function W.OpenFinder()
-    view.setup, view.focus, view.confirm, view.plan = nil, nil, nil, nil
+    view.scope, view.edit = nil, nil
+    W.settings_draft, view.focus, view.confirm, view.plan = nil, nil, nil, nil
     view.lineup, view.players, view.page = false, false, 1
     if view.built then
         return
@@ -721,15 +758,12 @@ function W.OpenFinder()
     ui.make(f, "Edge", "FullResizeImage_DefaultFrame", 0, 25, W.default_width, W.default_height - 25)
     ui.make(f, "Title", "TitleBar_Default", 0, 0, W.default_width, 36)
     ui.text(f .. "TitleText", "PartyAd " .. PartyAd.VERSION, ui.gold)
-    ui.bind(ui.make(f, "Close", "Button_DefaultWindowClose", W.default_width - 37, 0, 37, 37, true), W.Hide)
-    ui.header(
-        f,
-        W.default_width,
-        "Recruit",
-        W.Show,
-        paw_toggle_setup,
-        "Finder settings, duration, reminders and launcher."
+    ui.bind(
+        ui.make(f, "Close", "Button_DefaultWindowClose", W.default_width - 37, 0, 37, 37, true),
+        W.Hide,
+        ui.close_hint
     )
+    ui.header(f, W.default_width)
     local player = GameData.Player
     local career = player.careerLine or (type(player.career) == "table" and player.career.line) or player.career
     ui.image(f, "PlayerIcon", 24, 47, 30)
@@ -740,84 +774,114 @@ function W.OpenFinder()
     ui.text(label, ui.fit(label, name, 218))
     ui.label(f, "Status", 288, 53, 218, "", ui.green, ui.font, "center")
     ui.label(f, "Time", 647, 53, 128, "", ui.ink, ui.font, "center")
-    ui.bind(f .. "Time", nil, "Set the default listing duration in Settings. Use +5 min or -5 min to adjust it.")
+    ui.bind(f .. "Time", nil, "How long Finder lists you. Set the default in Settings.")
     ui.link(f, "Less", 558, 53, 86, "-5 min", function()
         W.AdjustTime(-5)
-    end)
+    end, ui.less_hint)
     ui.link(f, "More", 775, 53, 84, "+5 min", function()
         W.AdjustTime(5)
-    end)
+    end, ui.more_hint)
     ui.fill(f, "Divider", 418, 103, 1, 419, 69, 76, 86)
-    ui.label(f, "RoleTitle", 30, 104, 278, "Roles", ui.gold, ui.heading, "left", 31)
+    ui.label(f, "RoleTitle", 30, 104, 82, "Roles", ui.gold, ui.heading, "left", 31)
+    ui.label(f, "RoleHint", 114, 103, 284, "Right-click a role to star it", ui.muted, ui.small, "rightcenter")
     for i, role in ipairs(role_order) do
-        local key = role
-        ui.check(f, "Role" .. role, 28 + (i - 1) * 130, 137, 120, ui.roles[role], function()
-            paw_change(key)
-        end, "Offer this role. The first role you check is your preference.", ui.role_color(role))
+        local key, letter, x = "Role" .. role, role, 24 + (i - 1) * 130
+        ui.fill(f, key .. "Tile", x, 133, 119, 30, 27, 30, 36)
+        ui.fill(f, key .. "Live", x, 133, 119, 30, 26, 55, 45)
+        ui.check(f, key, x + 4, 137, 88, ui.roles[role], function()
+            paw_change(letter)
+        end, "Right-click a checked role to make it your first choice.", ui.role_color(role))
+        local star = ui.make(f, key .. "Star", "ActionButtonGroup_Default_IconTemplate", x + 92, 135, 24, 26, true)
+        DynamicImageSetTexture(star, "EA_HUD_01", 0, 0)
+        -- The icon template defaults to 64x64, larger than the star's atlas slice.
+        DynamicImageSetTextureDimensions(star, 28, 30)
+        WindowRegisterCoreEventHandler(f .. key, "OnRButtonUp", "PartyAdWindow.OnPreferRole")
+        WindowRegisterCoreEventHandler(f .. key .. "Label", "OnRButtonUp", "PartyAdWindow.OnPreferRole")
+        WindowRegisterCoreEventHandler(star, "OnRButtonUp", "PartyAdWindow.OnPreferRole")
+        ui.bind(star, function()
+            paw_prefer(letter)
+        end, function()
+            if paw_picks().finder_roles:sub(1, 1) == letter then
+                return ui.roles[letter] .. " is your preferred role."
+            end
+            return "Prefer " .. ui.roles[letter] .. " as your first choice."
+        end, false, f .. key)
     end
     ui.make(f, "Divider2", "HorizontalResizeImage_DefaultSeparatorMiddle", 26, 171, 372, 8)
-    ui.label(f, "ActTitle", 30, 188, 188, "Activities", ui.gold, ui.heading, "left", 32)
-    ui.label(f, "Count", 293, 191, 105, "", ui.muted, ui.small, "right")
-    ui.bind(f .. "Count", nil, "Checked activities are included in your listing.")
+    ui.label(f, "ActTitle", 30, 188, 128, "Activities", ui.gold, ui.heading, "left", 32)
+    ui.label(f, "Count", 159, 186, 110, "", ui.muted, ui.small, "center")
+    ui.link(f, "SelectAll", 270, 186, 128, "Select all", paw_toggle_all, function()
+        return view.all_selected and "Clear all activities." or "Select all activities."
+    end)
     for i = 1, 9 do
         local index, key, y = i, "Activity" .. i, 223 + (i - 1) * 34
+        ui.fill(f, key .. "Live", 24, y - 4, 372, 30, 26, 55, 45)
         local box = ui.make(f, key .. "Check", "Button_DefaultCheckBox", 30, y, 22, 22, true)
         ButtonSetStayDownFlag(box, true)
-        ui.bind(box, function()
+        local function toggle()
             paw_change(nil, index)
-        end, "Include this activity in your listing.")
-        local name_label = ui.label(f, key .. "Name", 67, y + 1, 304)
-        ui.bind(name_label, function()
+        end
+        local function hint()
+            local item = PartyAd.finder.activities()[index]
+            return item and activity_hints[item.key]
+        end
+        ui.bind(box, toggle, hint)
+        ui.bind(ui.label(f, key .. "Name", 60, y + 1, 208), toggle, hint, true, box)
+        ui.link(f, key .. "Lineup", 270, y - 3, 128, WHO_LABEL, function()
             paw_view(index)
-        end, "View the lineup without changing your selection.")
-        ui.label(f, key .. "Marker", 371, y - 3, 23, ">", ui.gold, ui.font, "center")
+        end, "Shows characters listed for this activity.", ui.small)
     end
     paw_build_groups()
     paw_build_lineup()
-    paw_build_setup()
-    ui.link(f, "OpenSettings", 534, 262, 220, "Open Settings", W.ShowFinderSettings, ui.finder_off_hint)
+    W.BuildSettings()
+    ui.link(f, "OpenSettings", 534, 262, 220, "Open Settings", W.ShowSettings, ui.finder_off_hint)
     ui.label(f, "Hint", 439, 494, 412, "", ui.muted, ui.small, "left", 43)
-    ui.link(
-        f,
-        "Players",
-        20,
-        557,
-        178,
-        "All players",
-        paw_toggle_players,
-        "Switch between all Finder volunteers and groups."
-    )
-    ui.link(
-        f,
-        "Browse",
-        208,
-        557,
-        185,
-        "View lineup",
-        paw_toggle_groups,
-        "Switch between groups and a suggested lineup."
-    )
+    ui.link(f, "Players", 20, 557, 178, "All players", paw_toggle_players, function()
+        return view.players and not view.scope and "Show groups listed in Finder."
+            or "List everyone currently looking for a group in Finder."
+    end)
+    ui.link(f, "Browse", 208, 557, 185, SUGGESTED, paw_toggle_groups, function()
+        return (view.lineup or view.scope) and "Show listed groups again." or paw_suggestion_hint()
+    end)
     ui.link(f, "Retry", 30, 557, 120, "Retry", function()
         ui.report(PartyAd.finder.retry())
-    end, "Try to connect again.")
+    end, "Rejoin the Finder channel.")
     ui.link(f, "Stop", 415, 557, 195, "Stop Looking", paw_stop, function()
-        return view.setup and "Discard these changes." or "Withdraw your listing. Stay in your party."
+        if W.settings_draft then
+            return "Discard unsaved settings."
+        end
+        if view.edit then
+            return "Discard your edits."
+        end
+        return ui.stop_hint()
     end)
     ui.button(f, "Start", 617, 547, 233, "Find Group", paw_primary, function()
-        if view.setup then
-            return "Save these Finder settings."
+        if W.settings_draft then
+            return "Save pending changes."
+        end
+        if view.edit then
+            if view.edit.finder_roles == "" or not next(view.edit.finder_activities) then
+                return "Remove your solo listing for every activity."
+            end
+            return "Update your Finder listing."
         end
         local mode = PartyAd.finder.status().mode
         if mode == "idle" then
-            return "List your checked activities and roles."
+            return "Lists you as LFG for your selected activities."
         end
         if mode == "leading" then
-            return "Manage your group in Recruit players."
+            return "Open Recruit players."
+        end
+        if view.scope then
+            return "Show recruiting groups."
         end
         if not view.lineup then
-            return "See who could join you for one activity."
+            return paw_suggestion_hint()
         end
-        return "Confirm and lead replaces your solo listing with a group listing.\nUse Invite in Recruit players to invite each player."
+        if not view.confirm then
+            return "Review the suggested group."
+        end
+        return "Replace your solo listing with a group listing."
     end)
     view.built = true
 end

@@ -17,8 +17,10 @@ local ui = {
     finder = "PartyAdFinderWindow",
     launcher = "PartyAdLauncher",
     mini = "PartyAdMini",
-    finder_off_hint = "Finder is off. Turn it on in Settings.",
-    roles = { T = "Tank", H = "Healer", D = "DPS" },
+    finder_off_hint = "Open Settings, tick Enable Finder and save.",
+    roles = PartyAd.finder.role_names,
+    role_text = PartyAd.finder.role_text,
+    activities = PartyAd.finder.activity_text,
 }
 W.ui = ui
 local controls = {}
@@ -29,16 +31,6 @@ function ui.wide(value)
         return value
     end
     return towstring(tostring(value or ""))
-end
-
-function ui.role_text(roles)
-    return (
-        tostring(roles or "")
-            :gsub("[THD]", function(letter)
-                return ui.roles[letter] .. "/"
-            end)
-            :gsub("/$", "")
-    )
 end
 
 function ui.role_color(letter)
@@ -52,6 +44,23 @@ function ui.role_color(letter)
         return ui.red
     end
     return ui.muted
+end
+
+-- A suggested role can differ from the player's first choice.
+local role_actions = { T = "tank", H = "heal", D = "DPS" }
+function ui.role_hint(roles, mine)
+    if #roles < 2 then
+        return "Offered: " .. ui.role_text(roles)
+    end
+    local first = ui.roles[roles:sub(1, 1)]
+    local other = role_actions[roles:sub(2, 2)]
+    if #roles == 3 then
+        other = other .. " or " .. role_actions[roles:sub(3, 3)]
+    end
+    if mine then
+        return "You prefer " .. first .. " and can also " .. other .. "."
+    end
+    return "Prefers " .. first .. ", can also " .. other .. "."
 end
 
 function ui.activity(key)
@@ -98,24 +107,41 @@ function ui.needs(needs, openings)
     return table.concat(items, openings and "  " or ", ")
 end
 
-function ui.personal()
-    local s = PartyAd.finder.status()
-    if s.mode == "seeking" and s.confirmed and s.own and PartyAd.finder.solo() then
-        return s.own
+-- Party visibility comes from the current roster, independently of Finder.
+function ui.privacy(spots)
+    local player = GameData and GameData.Player
+    local settings = player and player.Group and player.Group.Settings
+    local public = settings and settings.isPublic
+    if IsWarBandActive and IsWarBandActive() then
+        if type(public) ~= "boolean" then
+            return 370, "Warband visibility unknown."
+        end
+        return public and 76 or 72, public and "Warband is open." or "Warband is closed."
     end
+    if public == true then
+        return 75, "Open party. Players can see it in Open Parties."
+    end
+    if player and spots == 5 and player.isGroupLeader == false then
+        return 71, "Solo. No open party."
+    end
+    if public == false then
+        return 71, "Closed party. Players need an invitation."
+    end
+    return 370, "Party visibility unknown."
 end
 
-function ui.activities(row)
-    if not row.activity_text then
-        local names = {}
-        for _, item in ipairs(PartyAd.finder.activities()) do
-            if row.selected[item.key] then
-                names[#names + 1] = item.text
-            end
-        end
-        row.activity_text = table.concat(names, ", ")
+function ui.personal(group)
+    local s = PartyAd.finder.status()
+    if not s.confirmed or not s.own then
+        return
     end
-    return row.activity_text
+    if group then
+        if s.mode == "leading" and s.own.kind == "LFM" then
+            return s.own
+        end
+    elseif s.mode == "seeking" and s.own.kind == "LFG" and PartyAd.finder.solo() then
+        return s.own
+    end
 end
 
 function ui.row_info(row)
@@ -134,10 +160,10 @@ function ui.row_info(row)
     end
     local text = table.concat(details, "  /  ")
     if row.roles then
-        text = text .. "\nOffered: " .. ui.role_text(row.roles)
+        text = text .. "\n" .. ui.role_hint(row.roles, row.mine)
     end
     if row.selected then
-        text = text .. "\n" .. ui.activities(row)
+        text = text .. "\nLooking for " .. ui.activities(row)
     end
     if row.mine then
         return text .. "\nYour listing  /  " .. W.TimeLabel(PartyAd.finder.status()) .. " left"
@@ -150,7 +176,7 @@ function ui.row_info(row)
         text = text .. "  /  Updated " .. age .. " ago"
     end
     if row.stale then
-        text = text .. "\nWaiting for an update."
+        text = text .. "\nThis listing may have expired. Wait for the next update."
     end
     if row.candidate then
         local lines = W.CandidateHistory(row.candidate)
@@ -188,7 +214,7 @@ function ui.fit(key, name, width)
 end
 
 -- A click that spans a row replacement must never act on the new player.
-local pressed, identity
+local pressed, identity, pressed_text
 local function paw_current()
     local name = SystemData.ActiveWindow and SystemData.ActiveWindow.name
     return name, controls[name]
@@ -197,14 +223,18 @@ end
 function W.OnWidgetDown()
     local name, entry = paw_current()
     if entry and not entry.disabled then
-        pressed, identity = name, entry.identity
+        pressed, identity, pressed_text = name, entry.identity, entry.text
     end
 end
 
 function W.OnWidgetClick()
     local name, entry = paw_current()
-    local valid = entry and not entry.disabled and pressed == name and identity == entry.identity
-    pressed, identity = nil, nil
+    local valid = entry
+        and not entry.disabled
+        and pressed == name
+        and identity == entry.identity
+        and pressed_text == entry.text
+    pressed, identity, pressed_text = nil, nil, nil
     if valid and entry.visible ~= false then
         entry.checked = nil
         W.ClearWidgetTip()
@@ -231,7 +261,7 @@ function W.OnWidgetOver()
         hint = hint()
     end
     if hint and hint ~= "" then
-        W.ShowWidgetTip(name, hint)
+        W.ShowWidgetTip(name, hint, entry.row)
     end
 end
 
@@ -256,10 +286,10 @@ local function paw_control(name)
     return item
 end
 
-function ui.bind(name, click, hint, link)
+function ui.bind(name, click, hint, link, row)
     WindowSetHandleInput(name, true)
     local entry = paw_control(name)
-    entry.click, entry.hint, entry.link = click, hint, link
+    entry.click, entry.hint, entry.link, entry.row = click, hint, link, row
     if click then
         WindowRegisterCoreEventHandler(name, "OnLButtonDown", "PartyAdWindow.OnWidgetDown")
         WindowRegisterCoreEventHandler(name, "OnLButtonUp", "PartyAdWindow.OnWidgetClick")
@@ -310,7 +340,7 @@ local function paw_disabled(name, entry, disabled)
             W.ClearWidgetTip()
         end
         if pressed == name then
-            pressed, identity = nil, nil
+            pressed, identity, pressed_text = nil, nil, nil
         end
         if entry.disabled ~= off and (entry.button or entry.checkbox) then
             ButtonSetDisabledFlag(name, off)
@@ -379,8 +409,8 @@ function ui.label(parent, key, x, y, w, text, color, font, align, h)
     return name
 end
 
-function ui.link(parent, key, x, y, w, text, fn, hint)
-    local name = ui.label(parent, key, x, y, w, text, ui.blue, ui.font, "center")
+function ui.link(parent, key, x, y, w, text, fn, hint, font)
+    local name = ui.label(parent, key, x, y, w, text, ui.blue, font or ui.font, "center")
     ui.bind(name, fn, hint, true)
     return name
 end
@@ -398,7 +428,7 @@ function ui.check(parent, key, x, y, w, text, fn, hint, color)
     ButtonSetStayDownFlag(name, true)
     ui.bind(name, fn, hint)
     local label = ui.label(parent, key .. "Label", x + 27, y + 1, w - 27, text, color)
-    ui.bind(label, fn, hint)
+    ui.bind(label, fn, hint, false, name)
     controls[name].caption, controls[name].caption_color = label, color or ui.ink
 end
 
@@ -431,19 +461,176 @@ function ui.image(parent, key, x, y, size, texture)
     return n
 end
 
--- Native tabs keep both activities visible. Bind the entire inactive tab.
+-- Use the same filled and empty stars as the scenario window.
+function ui.preference_star(name, selected)
+    local entry = controls[name]
+    if entry.selected ~= selected then
+        if hot == name then
+            W.ClearWidgetTip()
+        end
+        entry.selected = selected
+        DynamicImageSetTextureSlice(name, selected and "City-Rating-BIG-Star" or "City-Rating-BIG-Star-Slot")
+    end
+end
+
+-- The Finder and Settings tabs share a shell. Only inactive tabs take clicks.
 local function paw_tab(parent, key, title, x, selected, switch, help)
     local n = ui.make(parent, key, "Button_Tab", x, 46, 201, 46, not selected)
     ButtonSetText(n, ui.wide(title))
     ButtonSetStayDownFlag(n, selected)
     ButtonSetPressedFlag(n, selected)
-    if not selected then
+    if switch then
         ui.bind(n, switch, help)
+        WindowSetHandleInput(n, not selected)
+    end
+end
+
+function ui.settings_tab(active)
+    local f = ui.finder
+    ButtonSetPressedFlag(f .. "Finder", not active)
+    ButtonSetPressedFlag(f .. "SettingsTab", active)
+    WindowSetHandleInput(f .. "Finder", active)
+    WindowSetHandleInput(f .. "SettingsTab", not active)
+end
+
+-- A quiet channel count belongs to the tab strip, outside listing totals.
+function ui.member_count(parent)
+    local name = parent .. "BodyMembers"
+    if not controls[name] then
+        return
+    end
+    local count = PartyAd.get_finder_channel_state().members
+    ui.show(name, count ~= nil)
+    if count then
+        ui.text(name, count .. " connected")
+    end
+end
+function W.RefreshMemberCount()
+    if W.FinderShowing() then
+        ui.member_count(ui.finder)
+    elseif W.IsShowing() then
+        ui.member_count(W.name)
     end
 end
 
 -- Both full windows use the same title controls and status band.
-function ui.header(parent, width, other, switch, settings, hint)
+function ui.close_hint()
+    local active = PartyAd.finder.status().mode ~= "idle"
+    if PartyAd.recruit_state and not active then
+        return "Close and stop recruiting."
+    end
+    if W.settings_draft then
+        return active and "Discard unsaved settings and switch to Compact view."
+            or "Close PartyAd and discard unsaved settings."
+    end
+    if active then
+        return "Switch to Compact view."
+    end
+    return "Close PartyAd."
+end
+
+function ui.stop_hint()
+    local mode = PartyAd.finder.status().mode
+    if mode == "seeking" then
+        return "Stop looking for a group."
+    end
+    if mode == "leading" then
+        return "Stop recruiting and delist."
+    end
+    return "Stop recruiting."
+end
+
+function ui.less_hint()
+    return PartyAd.finder.status().mode == "idle" and "Shorten the default listing by 5 minutes."
+        or "Take 5 minutes off your current listing."
+end
+
+function ui.more_hint()
+    return PartyAd.finder.status().mode == "idle" and "Extend the default listing by 5 minutes."
+        or "Add 5 minutes to your current listing."
+end
+
+function ui.timer_actions(parent, seconds, reason)
+    local mini = parent == ui.mini
+    ui.action(parent .. "Less", mini and "-5m" or "-5 min", reason or (seconds <= 300 and "The minimum is 5 minutes."))
+    ui.action(parent .. "More", mini and "+5m" or "+5 min", reason or (seconds >= 14400 and "The maximum is 4 hours."))
+end
+
+-- The same control pauses recruiting tools in every view. It never
+-- changes saved choices, the public chat scan or a Finder listing.
+local function paw_tool_names()
+    local note = PartyAd.saved.use_auto_partynote
+    local invite = PartyAd.saved.use_auto_inviter
+        and (PartyAd.recruit_state == "paused" or PartyAd._auto_inviter ~= nil)
+    if note and invite then
+        return "Note + invites", "note updates and auto-invites"
+    end
+    if note then
+        return "Auto-update note", "note updates"
+    end
+    if invite then
+        return "Auto-invite", "auto-invites"
+    end
+end
+local function paw_tools_tip()
+    local _, tools = paw_tool_names()
+    if tools then
+        return (PartyAd.recruit_state == "paused" and "Resume " or "Pause ") .. tools .. "."
+    end
+end
+local function paw_pause()
+    if PartyAd.recruit_state then
+        PartyAd.set_recruit_state(PartyAd.recruit_state == "paused" and "active" or "paused")
+    end
+end
+function ui.build_tools(parent)
+    local mini = parent == ui.mini
+    local x, y = mini and 65 or 641, mini and 72 or 0
+    local status = ui.label(parent, "RecruitStatus", x, y, mini and 286 or 148, "", ui.muted, ui.small, "leftcenter")
+    local action =
+        ui.link(parent, "Pause", mini and 358 or 790, y, mini and 86 or 74, "Pause", paw_pause, paw_tools_tip, ui.small)
+    ui.bind(status, nil, function()
+        if PartyAd.recruit_state == "paused" then
+            return paw_tools_tip()
+        end
+        if not PartyAd.saved.use_auto_partynote then
+            return "Invites players who whisper the key."
+        end
+        if PartyAd._auto_inviter then
+            return "Auto-update note and Auto-invite are on."
+        end
+        return "Updates /partynote when you lead an open party."
+    end)
+    if not mini then
+        for _, name in ipairs({ status, action }) do
+            WindowClearAnchors(name)
+            WindowAddAnchor(name, "topleft", parent, "topleft", name == status and x or 790, 56)
+        end
+    end
+end
+
+function ui.refresh_tools(parent)
+    local name = parent .. "RecruitStatus"
+    if not controls[name] then
+        return false
+    end
+    if parent ~= ui.mini then
+        local reason = not W.CanCompact() and "Start recruiting or list yourself in Finder first."
+        ui.action(parent .. "Mini", "Compact view", reason)
+    end
+    local paused = PartyAd.recruit_state == "paused"
+    local label = PartyAd.recruit_state and paw_tool_names()
+    local show = label ~= nil
+    ui.show(name, show)
+    ui.show(parent .. "Pause", show)
+    if show then
+        ui.text(name, paused and "Paused" or label, paused and ui.gold or ui.muted)
+        ui.action(parent .. "Pause", paused and "Resume" or "Pause", false, PartyAd.recruit_state)
+    end
+    return show
+end
+
+function ui.header(parent, width)
     if parent == ui.finder then
         ui.make(parent, "Body", "Panel", 0, 0, width, 612)
         WindowClearAnchors(parent .. "Body")
@@ -454,22 +641,29 @@ function ui.header(parent, width, other, switch, settings, hint)
         "Recruit",
         "Recruit players",
         14,
-        other == "Finder",
-        switch,
-        "Set a purpose and find players for your party."
+        parent == W.name,
+        W.Show,
+        "Recruit for your group, update your party note or post in LFG."
     )
     paw_tab(
         parent,
         "Finder",
         "Find a group",
         217,
-        other == "Recruit",
-        switch,
-        "Choose roles and activities or browse groups."
+        parent == ui.finder,
+        W.ShowFinder,
+        "Browse groups or list yourself for one or more activities."
     )
-    local edge = ui.make(parent, "TabTrim", "Window_TabSeparatorRightSide", 418, 0, width - 422, 20)
+    local hint = "Open Settings."
+    paw_tab(parent, "SettingsTab", "Settings", 420, false, W.ShowSettings, hint)
+    local edge = ui.make(parent, "TabTrim", "Window_TabSeparatorRightSide", 621, 0, width - 625, 20)
     WindowClearAnchors(edge)
-    WindowAddAnchor(edge, "bottomright", parent .. "Finder", "topleft", 0, -6)
+    WindowAddAnchor(edge, "bottomright", parent .. "SettingsTab", "topleft", 0, -6)
+    local members = ui.label(parent, "BodyMembers", 113, 6, 166, "", ui.muted, ui.small, "leftcenter")
+    WindowSetLayer(members, Window.Layers.SECONDARY)
+    ui.bind(members, nil, "Finder users on your side, including you. Type /partyad who to see names.")
+    ui.member_count(parent)
+    ui.build_tools(parent)
     ui.fill(parent, "Band", 11, 37, width - 22, 53, 31, 35, 43)
     ui.fill(parent, "BandLine", 11, 90, width - 22, 1, 84, 89, 101)
     ui.fill(parent, "Footer", 11, 539, width - 22, 55, 26, 29, 35)
@@ -477,9 +671,9 @@ function ui.header(parent, width, other, switch, settings, hint)
     WindowSetLayer(horn, Window.Layers.SECONDARY)
     -- Showing a restored title bar raises its entire hierarchy. Keep actions
     -- and their hit areas together above it, including on repeated tab changes.
-    ui.link(parent, "Mini", width - 244, 6, 156, "Compact view", W.ShowMini, "Show your listing and timer in a smaller window.")
+    ui.link(parent, "Mini", width - 244, 6, 156, "Compact view", W.ShowMini, "Open Compact view.")
     ui.image(parent, "Wrench", width - 74, 4, 27, 50)
-    ui.bind(ui.make(parent, "Settings", "Button_Default", width - 81, 0, 40, 36, true), settings, "Settings\n" .. hint)
+    ui.bind(ui.make(parent, "Settings", "Button_Default", width - 81, 0, 40, 36, true), W.ShowSettings, hint)
     for _, key in ipairs({ "Mini", "Wrench", "Settings" }) do
         WindowSetLayer(parent .. key, Window.Layers.SECONDARY)
     end

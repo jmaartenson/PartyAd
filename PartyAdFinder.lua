@@ -1,13 +1,13 @@
 -- One Finder session per character. Only explicit actions create offers.
 -- Window visibility controls painting, never the lifetime of a listing.
 local F = PartyAd.finder
-local D, P = F.directory, F.protocol
+local D, P, R = F.directory, F.protocol, F.party
+local RENEW_MIN, RENEW_MAX = 25, 35
 local view = { mode = "idle", size = 1, remaining = 0, pending = false, confirmed = false, full = false }
-local session, withdraw
+local session, withdraw, manual
 local visible, dirty, loading, started = false, false, false, false
 local last_tick, next_match, plan_due, roster_due
 local registrations = {}
-local serial = 0
 local function pa_state()
     return PartyAd.get_finder_channel_state()
 end
@@ -22,6 +22,74 @@ local function pa_notice(text, basic)
         PartyAd.print(text)
     end
 end
+
+-- Native UI sounds respect the client's effects settings. A preview never
+-- consumes a match or changes the saved choice.
+F.match_sounds = {
+    quest = { label = "Quest", id = "QUEST_OBJECTIVES_COMPLETED", next = "tip" },
+    tip = { label = "New tip", id = "HELP_TIPS_NEW", next = "tome" },
+    tome = { label = "Tome", id = "PUBLIC_TOME_UNLOCKED", next = "scenario" },
+    scenario = { label = "Scenario", id = "SCENARIO_INVITE", next = "off" },
+    off = { label = "Off", next = "quest" },
+}
+function F.play_match_sound(key)
+    local sound = F.match_sounds[key]
+    local id = sound and sound.id and GameData.Sound and GameData.Sound[sound.id]
+    if type(id) == "number" and type(PlaySound) == "function" then
+        return pcall(PlaySound, id)
+    end
+    return false
+end
+
+-- The directory already rejects ignored, grouped, stale and duplicate offers.
+-- The same leader or player can be a new match for a different activity.
+local function pa_match_sound(key, activity, batch_played)
+    local sound = PartyAd.saved.finder_match_sound
+    local seen = session.sounded and session.sounded[activity]
+    if sound == "off" or (seen and seen[key]) or (session.sound_count or 0) >= 512 then
+        return
+    end
+    if loading or session.joined or session.departed then
+        return
+    end
+    if not batch_played then
+        if view.mode == "seeking" then
+            if not F.solo() then
+                return
+            end
+        elseif not F.can_lead() or GetNumGroupmates() >= 5 then
+            return
+        end
+    end
+    if batch_played or F.play_match_sound(sound) then
+        session.sounded = session.sounded or {}
+        seen = seen or {}
+        session.sounded[activity] = seen
+        seen[key] = true
+        session.sound_count = (session.sound_count or 0) + 1
+        return true
+    end
+end
+
+-- Use the confirmed picks, including while a later edit is settling.
+local function pa_group_matches(row)
+    local own = view.own
+    return own and own.selected and own.selected[row.activity] and row.openings > 0 and D.fit(own.roles, row.needs)
+end
+
+-- A new search or Apply can reveal several existing groups. Sound once,
+-- then remember each match. Normal renewals never take this path.
+local function pa_existing_matches(now)
+    if PartyAd.saved.finder_match_sound == "off" then
+        return
+    end
+    local played
+    for key, row in pairs(D.rows) do
+        if row.kind == "LFM" and D.available(row, now) and pa_group_matches(row) then
+            played = pa_match_sound(key, row.activity, played) or played
+        end
+    end
+end
 local function pa_minutes(n)
     return math.max(5, math.min(240, math.floor(tonumber(n) or 60)))
 end
@@ -30,6 +98,91 @@ local function pa_reminder(n)
         return n
     end
     return 15
+end
+
+-- Chat and tooltips share the same role preference and activity order.
+F.role_names = { T = "Tank", H = "Healer", D = "DPS" }
+function F.role_text(roles)
+    local names = {}
+    for letter in (roles or ""):gmatch("[THD]") do
+        names[#names + 1] = F.role_names[letter]
+    end
+    return table.concat(names, "/")
+end
+function F.activity_text(row)
+    if not row.activity_text then
+        local names = {}
+        for _, item in ipairs(F.activities()) do
+            if row.selected[item.key] then
+                names[#names + 1] = item.text
+            end
+        end
+        row.activity_text = table.concat(names, ", ")
+    end
+    return row.activity_text
+end
+
+-- Summaries stay in local chat. Manual recruiting has no Finder deadline.
+local function pa_recruit_summary(activity, size, needs, listed)
+    local group = activity .. " (" .. size .. "/6)"
+    if size >= 6 then
+        return group .. " - Full"
+    end
+    if needs.tank + needs.healer + needs.dps == 0 then
+        return group .. " - No open roles"
+    end
+    local roles = PartyAd.format_need_text(needs):gsub(" / ", ", "):gsub("dps", "DPS")
+    return (listed and "LFM for " or "Recruiting for ") .. group .. " - Need " .. roles
+end
+
+local function pa_manual_notice(first)
+    local purpose = PartyAdWindow.PlainChat(PartyAd.get_purpose())
+    if purpose == "" then
+        return
+    end
+    manual.purpose = purpose
+    if PartyAd.saved.finder_chat == "off" then
+        return
+    end
+    local needs = F.current_needs()
+    local summary = pa_recruit_summary(purpose, 6 - needs.spots, needs, false)
+    if manual.summary ~= summary then
+        manual.summary = summary
+        pa_notice(summary .. ".", first)
+    end
+end
+
+-- Use the confirmed offer, never a draft. An older echo can arrive during
+-- the three-second edit delay, before the next revision has been sent.
+local function pa_listing_notice(now, reminder)
+    local row = view.own
+    if not row or session.finish <= now then
+        return
+    end
+    if row.kind == "LFM" and (session.due or roster_due) then
+        session.notice_due = now + 1
+        return
+    end
+    if row.kind == "LFG" and session.due and P.offer("seeking") ~= session.last_offer then
+        return
+    end
+    session.notice_due = nil
+    local summary
+    if row.kind == "LFM" then
+        summary = pa_recruit_summary(PartyAd.find_purpose_preset(row.activity).text, row.size, row.needs, true)
+    else
+        summary = "LFG as " .. F.role_text(row.roles) .. " for " .. F.activity_text(row)
+    end
+    local first = not session.announced or session.summary == nil
+    local changed = summary ~= session.summary or session.finish ~= session.notice_finish
+    if not changed and (not reminder or session.notice_at == now) then
+        return
+    end
+    session.summary, session.notice_finish, session.notice_at = summary, session.finish, now
+    local seconds = session.finish - now
+    local time = seconds < 60 and seconds .. " sec" or math.ceil(seconds / 60) .. " min"
+    local prefix = (first or row.kind == "LFM") and "" or changed and "Now " or "Still "
+    pa_notice(prefix .. summary .. " (" .. time .. " left).", first)
 end
 
 -- Preferences are durable. Listings, timers, candidate data and group roles are not.
@@ -42,9 +195,13 @@ function F.local_role()
 end
 function F.defaults()
     local s = PartyAd.saved
+    if not F.match_sounds[s.finder_match_sound] then
+        s.finder_match_sound = "tip"
+    end
     s.use_finder = s.use_finder ~= false
     s.finder_launcher = s.finder_launcher ~= false
     s.finder_lead_alerts = s.finder_lead_alerts ~= false
+    s.finder_hide_channel_notices = s.finder_hide_channel_notices ~= false
     s.finder_minutes = pa_minutes(s.finder_minutes)
     s.finder_reminder = pa_reminder(s.finder_reminder)
     if s.finder_chat ~= "off" and s.finder_chat ~= "basic" then
@@ -89,24 +246,6 @@ function F.current_needs()
     return needs
 end
 
--- A manual request is a delta at the time the leader sets it. Track a
--- session-local total so filling and reopening a seat are inverse operations.
-local function pa_manual_targets()
-    local s = PartyAd.saved
-    if s.use_detected_roles_for_needs then
-        PartyAd.finder_manual_targets = nil
-        return
-    end
-    local current = PartyAd.finder_manual_targets
-    if current and current.t == s.desired_tanks and current.h == s.desired_healers and current.d == s.desired_dps then
-        return
-    end
-    local target = { t = s.desired_tanks, h = s.desired_healers, d = s.desired_dps }
-    PartyAd.finder_manual_targets = target
-    local counts = PartyAd.get_party_counts()
-    target.tank, target.healer, target.dps = counts.tank + target.t, counts.healer + target.h, counts.dps + target.d
-end
-
 -- Subscribe only while there is work. The transport owns its own channel events.
 local function pa_listen(key, callback, on)
     local id = on and SystemData and SystemData.Events and SystemData.Events[key] or nil
@@ -121,23 +260,70 @@ local function pa_listen(key, callback, on)
     end
     registrations[key] = id
 end
+function F.sync_clock()
+    pa_listen(
+        "UPDATE_PROCESSED",
+        "PartyAd.OnFinderUpdate",
+        started
+            and (
+                visible and PartyAd.saved.use_finder
+                or session ~= nil
+                or withdraw ~= nil
+                or (manual and manual.due ~= nil)
+                or roster_due ~= nil
+                or PartyAd.finder_channel.manual_pending == true
+            )
+    )
+end
+
+-- Coalesce role changes and roster events. A timer only runs while a
+-- manual update is pending, even with Finder disabled.
+function F.manual_changed()
+    if not manual or PartyAd.saved.finder_chat ~= "all" then
+        return
+    end
+    if not manual.due then
+        manual.due = F.now() + 2
+        F.sync_clock()
+    end
+end
+
+function F.recruit_state_changed(previous, state)
+    if not started then
+        return
+    end
+    if not state then
+        if manual then
+            pa_notice("Stopped recruiting for " .. (manual.purpose or PartyAd.get_purpose()) .. ".", true)
+            manual = nil
+            F.sync_clock()
+        end
+    elseif not previous and not session then
+        manual = {}
+        pa_manual_notice(true)
+    elseif state == "paused" or previous == "paused" then
+        local purpose = session and PartyAd.find_purpose_preset(view.activity).text or manual and manual.purpose
+        local change = state == "paused" and "paused" or "resumed"
+        pa_notice("Recruiting tools " .. change .. (purpose and " for " .. purpose or "") .. ".")
+    end
+end
 local function pa_sync()
     local live = started and session ~= nil
-    local watch_roster = started and (visible or live)
     local connected = started and pa_state().connected
-    pa_listen("UPDATE_PROCESSED", "PartyAd.OnFinderUpdate", started and (visible or live or withdraw ~= nil))
+    local watch_roster = started and (live or connected and (visible or PartyAd.saved.finder_chat == "all"))
+    if not watch_roster then
+        roster_due, R.previous = nil, nil
+    end
+    F.sync_clock()
     pa_listen("SOCIAL_IGNORE_UPDATED", "PartyAd.OnFinderIgnore", connected)
     pa_listen("LOADING_BEGIN", "PartyAd.OnFinderLoading", live)
     pa_listen("LOADING_END", "PartyAd.OnFinderLoaded", live)
     pa_listen("GROUP_UPDATED", "PartyAd.OnFinderRoster", watch_roster)
     pa_listen("GROUP_PLAYER_ADDED", "PartyAd.OnFinderRoster", watch_roster)
     pa_listen("GROUP_SET_LEADER", "PartyAd.OnFinderRoster", watch_roster)
-    pa_listen("GROUP_SETTINGS_PRIVACY_UPDATED", "PartyAd.OnFinderRoster", watch_roster)
+    pa_listen("GROUP_SETTINGS_PRIVACY_UPDATED", "PartyAd.OnFinderRoster", live)
     pa_listen("GROUP_LEAVE", "PartyAd.OnFinderRoster", watch_roster)
     pa_listen("BATTLEGROUP_UPDATED", "PartyAd.OnFinderRoster", watch_roster)
-    if not watch_roster then
-        roster_due = nil
-    end
 end
 function F.changed()
     dirty = true
@@ -147,7 +333,10 @@ function F.set_visible(on)
         return
     end
     visible = on
-    if on then
+    if not on then
+        PartyAd.finder_channel.reset_members(true)
+    end
+    if on and not roster_due then
         D.roster()
     end
     pa_sync()
@@ -157,22 +346,99 @@ local function pa_schedule(delay)
         session.due = F.now() + delay
     end
 end
-function F.settings_changed()
+function F.settings_changed(edited)
     D.changed()
+    F.manual_changed()
     if session and view.mode == "leading" then
-        if view.activity ~= PartyAd.get_purpose_mode() then
-            F.stop()
-        else
-            pa_manual_targets()
-            pa_schedule(3)
+        R.requests(edited)
+        pa_schedule(3)
+        if session.edit_due then
+            session.edit_due = session.due
         end
     end
 end
+
+-- A proposal is tied to this listing. Neither slash commands nor the
+-- dropdown may replace the active purpose before the leader confirms.
+function F.propose_purpose(key, custom)
+    if view.mode ~= "leading" then
+        return false
+    end
+    view.proposal = nil
+    if key ~= view.activity then
+        view.proposal = { key = key, custom = custom, supported = P.supported(key) }
+        if PartyAdWindow and PartyAdWindow.Show and not PartyAdWindow.IsShowing() then
+            PartyAdWindow.Show()
+        end
+    end
+    PartyAd.refresh_window()
+    return true
+end
+
+function F.confirm_purpose(proposal)
+    if not proposal or view.proposal ~= proposal or not session then
+        return
+    end
+    view.proposal = nil
+    if session.joined or session.departed or loading or not F.can_lead() or F.now() >= session.finish then
+        PartyAd.refresh_window()
+        return
+    end
+    if proposal.custom then
+        PartyAd.set_purpose(proposal.custom)
+    elseif not PartyAd.set_purpose_mode(proposal.key) then
+        PartyAd.refresh_window()
+        return
+    end
+    if not proposal.supported or session.failed then
+        F.stop()
+    else
+        -- Invalidate the previous echo immediately. A delayed response must
+        -- not confirm a new activity or authorize an invitation for it.
+        view.activity, view.own, view.reason = proposal.key, nil, nil
+        view.confirmed, view.pending, view.updating = false, true, true
+        session.last_offer, session.awaiting, session.echo_due = nil, nil, nil
+        session.retry, session.tries = nil, 0
+        D.planned = {}
+        F.settings_changed()
+        session.edit_due = session.due
+    end
+    PartyAd.refresh_window()
+end
+
+-- Membership changes are event-driven. A passive client only needs the
+-- shared frame callback until a pending roster has settled.
 function PartyAd.OnFinderRoster()
     -- The first event starts a bounded settling window. Repeated events
     -- cannot push the deadline past an echo timeout or scheduled renewal.
-    if not loading and not roster_due and (session or visible) then
-        roster_due = F.now() + 2
+    if loading then
+        return
+    end
+    -- Capture affirmative membership before rapid promotion. A momentary
+    -- missing leader flag alone is insufficient to withdraw a stable group.
+    local count = GetNumGroupmates() or 0
+    local member = count > 0 and not PartyAd.is_party_leader()
+    if member and not roster_due and not D.leader then
+        D.roster()
+    end
+    if session then
+        if (view.mode == "seeking" and count > 0) or (member and D.leader) then
+            session.joined = true
+        end
+        if view.size > 1 and count == 0 and not PartyAd.is_party_leader() then
+            session.departed = true
+        end
+    end
+    if not roster_due then
+        if not session and not visible and not D.leader and count == 0 then
+            return
+        end
+        local now = F.now()
+        R.before_change(now)
+        roster_due = now + 2
+        if not session and not visible then
+            F.sync_clock()
+        end
     end
 end
 function PartyAd.OnFinderLoading()
@@ -186,24 +452,33 @@ end
 -- Terminal state is local even if the channel vanished or END cannot be sent.
 local function pa_finish(reason, send)
     local was_active = session ~= nil
+    local was_leading = view.mode == "leading"
+    local activity = was_leading and PartyAd.find_purpose_preset(view.activity).text
     local restore = PartyAd.finder_local_role or PartyAd.finder_manual_targets
     if send and session and session.rev > 0 and pa_state().connected then
         withdraw = { body = "PA1 END " .. session.id .. "." .. (session.rev + 1), until_time = F.now() + 6 }
     end
     session, plan_due, roster_due, loading = nil, nil, nil, false
+    R.previous = nil
     view.mode, view.confirmed, view.pending, view.full = "idle", false, false, false
     view.remaining, view.activity, view.reason = 0, nil, reason
-    view.own = nil
+    view.own, view.paused, view.proposal, view.updating = nil, false, nil, nil
     PartyAd.finder_local_role = nil
     PartyAd.finder_manual_targets = nil
     D.planned = {}
     D.changed()
     pa_sync()
+    if was_leading and PartyAd.recruit_state then
+        PartyAd.set_recruit_state(nil)
+    end
     if was_active and started then
         if restore then
             PartyAd.refresh_window()
         end
-        pa_notice(reason or "Finder listing stopped.", true)
+        pa_notice(
+            reason or (activity and "Stopped recruiting for " .. activity .. ".") or "Finder listing stopped.",
+            true
+        )
         pa_refresh("status")
     end
 end
@@ -244,6 +519,7 @@ function F.initialize()
     pa_sync()
 end
 function F.shutdown()
+    manual = nil
     started, visible, withdraw = false, false, nil
     pa_finish(nil, false)
     PartyAd.finder_channel.shutdown()
@@ -259,12 +535,17 @@ function F.set_enabled(enabled)
         PartyAd.finder_channel.start()
     else
         F.stop()
-        local sent_end = false
+        local sent_end, deferred_end
         if withdraw then
-            sent_end = PartyAd.finder_channel.send(withdraw.body)
+            local body = withdraw.body
+            local sent, reason = PartyAd.finder_channel.send(body)
+            sent_end = sent
+            if reason == "Chat busy." then
+                deferred_end = body
+            end
             withdraw = nil
         end
-        PartyAd.finder_channel.stop(sent_end)
+        PartyAd.finder_channel.stop(sent_end, deferred_end)
     end
     return true
 end
@@ -274,6 +555,9 @@ end
 
 -- Validated choices and local timer controls.
 function F.set_choices(roles, selected)
+    if session and session.joined then
+        return false
+    end
     if (roles ~= "" and not P.roles(roles)) or type(selected) ~= "table" then
         return false, "Check your roles."
     end
@@ -291,7 +575,7 @@ function F.set_choices(roles, selected)
             return F.stop()
         end
         pa_schedule(3)
-        plan_due = F.now() + 1
+        session.edit_due = session.due
     end
     return true
 end
@@ -300,6 +584,9 @@ local function pa_duration(seconds)
     local previous = session.finish
     session.finish = now + math.min(14400, seconds)
     session.warned = session.finish - now <= 300
+    if session.finish ~= previous then
+        session.notice_due = now + 2
+    end
     if math.min(previous, session.finish) - now <= 300 then
         session.last_offer = nil
         pa_schedule(2)
@@ -334,21 +621,12 @@ function F.configure(minutes, reset, chat, reminder, alerts)
         end
         session.reminder = F.now() + 60 * s.finder_reminder
     end
+    pa_sync()
     pa_refresh("status")
     return true
 end
 
--- A small independent ID, without reseeding the shared game random generator.
-local function pa_id(now)
-    serial = serial + 1
-    local seed = D.self .. tostring(now) .. tostring({}) .. serial
-    local a, b = 1, serial
-    for i = 1, #seed do
-        a = (a * 31 + seed:byte(i)) % 4096
-        b = (b * 37 + a) % 4096
-    end
-    return string.format("%03X%03X", a, b)
-end
+-- A fresh listing starts a new clock. Switching an offer keeps its deadline.
 local function pa_blocked()
     local c = pa_state()
     if not c.connected then
@@ -357,31 +635,35 @@ local function pa_blocked()
     if loading or not P.prepare() or not P.identity() then
         return "Waiting for player details."
     end
-    if type(GetAFKFlag) == "function" and GetAFKFlag() then
-        return "Finder stopped while AFK."
+    if session and session.joined then
+        return "Waiting for the party roster."
     end
 end
 local function pa_begin(mode, key)
+    manual = nil
     local now = F.now()
-    local minutes = PartyAd.saved.finder_minutes
+    local finish = session and session.finish or now + 60 * PartyAd.saved.finder_minutes
     session = {
-        id = session and session.id or pa_id(now),
+        id = session and session.id or P.next_id(),
         rev = session and session.rev or 0,
         due = now,
-        finish = now + 60 * minutes,
-        reminder = now + 60 * PartyAd.saved.finder_reminder,
-        warned = minutes <= 5,
-        started = now,
+        finish = finish,
+        reminder = session and session.reminder or now + 60 * PartyAd.saved.finder_reminder,
+        warned = finish - now <= 300,
+        blocked = session and session.blocked,
     }
+    plan_due, next_match, view.own = nil, nil, nil
     view.mode, view.activity, view.reason = mode, key, nil
-    view.confirmed, view.pending, view.remaining = false, true, minutes * 60
+    view.confirmed, view.pending, view.remaining = false, true, finish - now
     view.size = 1 + GetNumGroupmates()
     view.full = view.size >= 6
-    if mode == "leading" then
-        pa_manual_targets()
-    end
     if not D.roster() then
         D.changed()
+    end
+    if mode == "leading" then
+        R.requests()
+    elseif PartyAd.recruit_state then
+        PartyAd.set_recruit_state(nil)
     end
     D.planned = {}
     pa_sync()
@@ -436,16 +718,24 @@ function F.start(plan)
         or not view.confirmed
         or pa_blocked()
     then
-        return false, "Review the lineup first."
+        return false, "Check Who's LFG first."
     end
     local current = F.review(plan.activity, true)
     if not current.ready or current.signature ~= plan.signature then
-        return false, "Lineup changed. Review it again."
+        return false, "The suggested group changed. Check Who's LFG again."
     end
     session.plan = current
     session.due = F.now()
     view.pending = true
     return true
+end
+
+-- Skip background party searches once a notice cannot be shown.
+local function pa_can_suggest()
+    return view.mode == "seeking"
+        and not session.suggested
+        and PartyAd.saved.finder_lead_alerts
+        and PartyAd.saved.finder_chat == "all"
 end
 
 -- Self-echo confirms only a particular outgoing revision, never remote receipt.
@@ -464,35 +754,46 @@ function F.echo(body)
     local now = F.now()
     session.awaiting, session.echo_due, session.tries = nil, nil, 0
     session.blocked, session.retry = nil, nil
-    session.renew = now + 105 + (tonumber(session.id:sub(-3), 16) + session.rev * 13) % 31
-    -- Both lists show the same accepted offer. Never put the local player
+    -- Spread renewals across clients without touching the game's random generator.
+    local offset = (tonumber(session.id:sub(-3), 16) + session.rev * 13) % (RENEW_MAX - RENEW_MIN + 1)
+    session.renew = now + RENEW_MIN + offset
+    local new_offer = not view.confirmed
+    -- All views show the same accepted offer. Never put the local player
     -- in the contact directory or rebuild the row on a routine renewal.
-    if not view.confirmed and view.mode == "seeking" then
+    if new_offer then
         view.own = P.decode(body)
         if view.own then
             view.own.mine, view.own.name = true, D.name(GameData.Player.name)
-            view.own.role = view.own.roles:sub(1, 1)
+            if view.own.roles then
+                view.own.role = view.own.roles:sub(1, 1)
+            end
         end
     end
     if view.own then
         view.own.heard = now
     end
-    view.confirmed, view.pending, view.reason = true, false, nil
+    view.confirmed, view.pending, view.reason, view.updating = true, false, nil, nil
+    if new_offer then
+        pa_listing_notice(now)
+    end
+    if new_offer and view.mode == "seeking" then
+        pa_existing_matches(now)
+        if pa_can_suggest() then
+            plan_due, session.runs = now + 1, nil
+        end
+    end
     if not session.announced then
         session.announced = true
-        pa_notice(
-            (view.mode == "seeking" and "Looking for a group" or "Recruiting in Finder")
-                .. " for "
-                .. math.ceil((session.finish - now) / 60)
-                .. " min.",
-            true
-        )
-        if view.mode == "seeking" then
-            plan_due = now + 1
+        if view.mode == "leading" then
+            if PartyAdWindow and PartyAdWindow.StartListedRecruiting then
+                PartyAdWindow.StartListedRecruiting()
+            end
         end
         D.changed()
     end
-    pa_refresh("status")
+    if new_offer then
+        pa_refresh("status")
+    end
 end
 function F.throttled()
     if not session or not session.awaiting then
@@ -508,10 +809,21 @@ function F.on_offer(row, old)
     local now = F.now()
     if view.mode == "seeking" then
         if row.kind == "LFG" then
-            if PartyAd.saved.finder_lead_alerts then
-                plan_due = plan_due or now + 1
+            -- Unrelated volunteers can light up a browse link without
+            -- triggering a party search for every checked run.
+            if pa_can_suggest() and (not plan_due or session.runs) then
+                for activity in pairs(row.selected) do
+                    if PartyAd.saved.finder_activities[activity] then
+                        plan_due = plan_due or now + 1
+                        session.runs = session.runs or {}
+                        session.runs[activity] = true
+                    end
+                end
             end
             return
+        end
+        if pa_group_matches(row) then
+            pa_match_sound(row.key, row.activity)
         end
         if
             row.match
@@ -523,14 +835,22 @@ function F.on_offer(row, old)
         end
     elseif
         not view.full
+        and not view.paused
         and row.kind == "LFG"
         and row.selected[view.activity]
         and session.needs
         and D.fit(row.roles, session.needs)
-        and (not next_match or now >= next_match)
     then
-        next_match = now + 60
-        pa_notice(row.name .. " matches an opening. Check Discovered.")
+        pa_match_sound(row.key, view.activity)
+        if not next_match or now >= next_match then
+            next_match = now + 60
+            pa_notice(
+                row.name
+                    .. " can fill an open role for "
+                    .. PartyAd.find_purpose_preset(view.activity).text
+                    .. ". Check Discovered."
+            )
+        end
     end
 end
 
@@ -541,7 +861,7 @@ local function pa_commit()
     local current = F.review(plan.activity, true)
     if not current.ready or current.signature ~= plan.signature then
         view.pending = false
-        view.reason = "Lineup changed. Review it again."
+        view.reason = "The suggested group changed. Check Who's LFG again."
         pa_refresh("status")
         return false
     end
@@ -553,14 +873,20 @@ local function pa_commit()
         end
     end
     view.mode, view.activity, view.confirmed = "leading", plan.activity, false
-    pa_manual_targets()
-    session.announced = nil
+    session.sounded, session.sound_count = nil, nil
+    R.requests()
+    session.announced, session.notice_due = nil, nil
     D.changed()
     PartyAd.refresh_window()
     return true
 end
 local function pa_dispatch(now, renew)
-    session.due = nil
+    -- A renewal or roster event can fall inside the last approved edit's
+    -- settling time. Send the latest selection once when that time is up.
+    if session.edit_due and now < session.edit_due and not session.plan then
+        return
+    end
+    session.due, session.edit_due = nil, nil
     if session.plan and not pa_commit() then
         return
     end
@@ -571,10 +897,7 @@ local function pa_dispatch(now, renew)
         end
         local needs = F.current_needs()
         view.size, view.full = 6 - needs.spots, needs.spots == 0
-        if not view.full and needs.total == 0 then
-            pa_finish("No open roles.", true)
-            return
-        end
+        view.paused = not view.full and needs.total == 0
         session.needs = needs
     elseif not F.solo() then
         pa_finish("You joined a group.", true)
@@ -617,8 +940,10 @@ local function pa_dispatch(now, renew)
         session.tries = 0
         view.confirmed = false
         view.own = nil
+        F.changed()
     end
-    view.pending = true
+    -- An identical heartbeat needs an echo but has no new status to paint.
+    view.pending = not view.confirmed
     if session.early_echo then
         session.early_echo = nil
         F.echo(body)
@@ -634,27 +959,8 @@ local function pa_timers(now)
     if loading or not pa_state().connected then
         return
     end
-    if type(GetAFKFlag) == "function" and GetAFKFlag() then
-        pa_finish("Finder stopped while AFK.", true)
-        return
-    end
     if roster_due then
-        if now < roster_due then
-            return
-        end
-        roster_due = nil
-        D.roster()
-        -- A missed self-echo does not prove that peers missed the listing.
-        -- Retire it on a real join even after the last retry or during backoff.
-        if view.mode == "seeking" and not F.solo() then
-            pa_finish("You joined a group.", true)
-            return
-        end
-        if view.mode == "leading" and not F.can_lead() then
-            pa_finish("Finder stopped. Party or purpose changed.", true)
-            return
-        end
-        session.due = now
+        return
     end
     if session.failed then
         return
@@ -669,7 +975,9 @@ local function pa_timers(now)
             session.retry = true
             session.due = now
         else
-            view.pending, view.confirmed, view.reason = false, false, "Listing unconfirmed. Stop and try again."
+            view.updating = nil
+            view.pending, view.confirmed, view.reason =
+                false, false, "Listing unconfirmed. Others may still see it. Stop and try again."
             session.renew, session.due, session.awaiting, session.failed = nil, nil, nil, true
             pa_notice(view.reason, true)
             pa_refresh("status")
@@ -682,6 +990,9 @@ local function pa_timers(now)
     if not session or not view.confirmed then
         return
     end
+    if session.notice_due and now >= session.notice_due and not session.due and not session.awaiting then
+        pa_listing_notice(now)
+    end
     local seconds = session.finish - now
     if seconds <= 300 then
         if not session.warned then
@@ -690,21 +1001,48 @@ local function pa_timers(now)
         end
     elseif PartyAd.saved.finder_reminder > 0 and now >= session.reminder then
         session.reminder = now + 60 * PartyAd.saved.finder_reminder
-        pa_notice("Finder: " .. math.ceil(seconds / 60) .. " minutes left.")
+        pa_listing_notice(now, true)
     end
     if plan_due and now >= plan_due and not (GameData.Player and GameData.Player.inCombat) then
         plan_due = nil
-        if view.mode == "seeking" and PartyAd.saved.finder_lead_alerts then
+        if pa_can_suggest() then
             for _, item in ipairs(F.activities()) do
-                if PartyAd.saved.finder_activities[item.key] and F.review(item.key).ready then
-                    if not session.suggested then
-                        session.suggested = true
-                        pa_notice(item.text .. ": six players fit. Review the lineup in Finder.")
-                    end
+                if
+                    (not session.runs or session.runs[item.key])
+                    and PartyAd.saved.finder_activities[item.key]
+                    and F.review(item.key).ready
+                then
+                    session.suggested = true
+                    pa_notice("You can form a full group for " .. item.text .. ". Check Who's LFG in Finder.")
                     break
                 end
             end
         end
+        session.runs = nil
+    end
+end
+
+-- A promotion only produces a private hint. The former leader's offer
+-- must never transfer to a different party, even during a retry.
+local function pa_settle_roster(now)
+    roster_due = nil
+    local _, previous = D.roster()
+    local hint = R.promotion(previous)
+    if session then
+        if session.joined or (view.mode == "seeking" and not F.solo()) then
+            pa_finish("You joined a group.", true)
+        elseif view.mode == "leading" and not F.can_lead() then
+            pa_finish("Finder stopped. You are no longer leading.", true)
+        elseif view.mode == "leading" and session.departed then
+            pa_finish("Party ended. List again to recruit.", true)
+        else
+            session.due = now
+        end
+    elseif not visible then
+        F.sync_clock()
+    end
+    if hint then
+        pa_notice(hint)
     end
 end
 function PartyAd.OnFinderUpdate()
@@ -713,6 +1051,11 @@ function PartyAd.OnFinderUpdate()
         return
     end
     last_tick = now
+    if manual and manual.due and now >= manual.due then
+        manual.due = nil
+        pa_manual_notice(false)
+        F.sync_clock()
+    end
     if withdraw then
         if now >= withdraw.until_time or not pa_state().connected or PartyAd.finder_channel.send(withdraw.body) then
             withdraw = nil
@@ -723,12 +1066,14 @@ function PartyAd.OnFinderUpdate()
     if visible or session then
         D.check(now)
     end
-    if visible and not session and roster_due and now >= roster_due then
-        roster_due = nil
-        D.roster()
+    if roster_due and now >= roster_due then
+        pa_settle_roster(now)
     end
     if session then
         pa_timers(now)
+    end
+    if (visible or PartyAd.finder_channel.manual_pending) and not loading and pa_state().connected then
+        PartyAd.finder_channel.tick_members(now, session and (session.awaiting or session.due))
     end
     if visible or session then
         local reason = dirty and "data" or "time"

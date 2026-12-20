@@ -10,6 +10,9 @@ local KEY = string.lower(NAME)
 local JOIN = "/channeljoin " .. NAME
 local LEAVE = "/channelleave " .. NAME
 local TIMEOUT = 10
+-- WAR-64 sends untagged membership notices for all custom channels on
+-- Chat filter 6. This is separate from the numbered channels (57 to 65).
+local CHANNEL_NOTICE_FILTER = 6
 local current = {
     name = NAME,
     state = "off",
@@ -20,7 +23,7 @@ local current = {
     owned = false,
 }
 local ready, loading, enabled = false, false, false
-local character, request, bound, recovering, timeout, delay
+local character, request, bound, recovering, timeout, delay, final_end
 local errors = {
     channels = "Waiting for chat channels.",
     display = "Chat filtering unavailable. Check your chat tabs.",
@@ -101,12 +104,12 @@ local function pa_scan()
             free = n
         end
     end
-    return number, filter, free or false
+    return number, filter, free or false, list
 end
 
 -- The stock chat window may save a display's current filters during a reload.
 -- Record only filters we actually changed, with a matching tab and character.
-local function pa_tabs()
+local function pa_tabs(strict)
     if
         type(EA_ChatWindowGroups) ~= "table"
         or type(EA_ChatTabManager) ~= "table"
@@ -117,10 +120,16 @@ local function pa_tabs()
         return
     end
     local tabs = {}
-    for _, group in ipairs(EA_ChatWindowGroups) do
-        if group.used and type(group.Tabs) == "table" then
-            for _, tab in ipairs(group.Tabs) do
-                if type(tab.tabManagerId) ~= "number" then
+    for _, group in pairs(EA_ChatWindowGroups) do
+        if strict and (type(group) ~= "table" or type(group.used) ~= "boolean") then
+            return
+        end
+        if type(group) == "table" and group.used then
+            if type(group.Tabs) ~= "table" or (strict and not next(group.Tabs)) then
+                return
+            end
+            for _, tab in pairs(group.Tabs) do
+                if type(tab) ~= "table" or type(tab.tabManagerId) ~= "number" then
                     return
                 end
                 local ok, name = pcall(EA_ChatTabManager.GetTabName, tab.tabManagerId)
@@ -129,6 +138,9 @@ local function pa_tabs()
                 end
                 local display = name .. "TextLog"
                 if DoesWindowExist and not DoesWindowExist(display) then
+                    return
+                end
+                if strict and tabs[display] ~= nil then
                     return
                 end
                 tabs[display] = tab.tabText or ""
@@ -140,19 +152,61 @@ local function pa_tabs()
     end
 end
 
-local function pa_restore(keep)
+-- Never toggle System General. Enabling it again can replay the names.
+local function pa_silent_filter()
+    local general = SystemData.SystemLogFilters and SystemData.SystemLogFilters.GENERAL
+    if
+        type(DoesWindowExist) ~= "function"
+        or type(general) ~= "number"
+        or type(TextLogGetEnabled) ~= "function"
+        or type(TextLogGetFilterEnabled) ~= "function"
+        or TextLogGetEnabled("System") ~= true
+        or TextLogGetFilterEnabled("System", general) ~= true
+    then
+        return
+    end
+    local tabs = pa_tabs(true)
+    if not tabs then
+        return
+    end
+    for display in pairs(tabs) do
+        if LogDisplayGetFilterState(display, "System", general) ~= false then
+            return
+        end
+    end
+    return general
+end
+
+-- Only an explicit request may use the game's visible reply. Both paths
+-- verify the slot afresh in case another channel has taken its place.
+function C.member_slot(manual)
+    if not current.connected or loading or character ~= pa_player() then
+        return
+    end
+    local general = pa_silent_filter()
+    if not general and not manual then
+        return
+    end
+    local number, filter = pa_scan()
+    if number and number == current.number and filter == current.filter then
+        return number, general, character
+    end
+end
+
+local function pa_restore_filter(field, keep, tabs)
     local saved = PartyAd.saved
-    local record = saved.finder_chat_filters
+    local record = saved[field]
     if
         type(record) ~= "table"
         or record.owner ~= character
         or type(record.tabs) ~= "table"
         or type(record.filter) ~= "number"
+        or (field == "finder_notice_filters" and record.filter ~= CHANNEL_NOTICE_FILTER)
         or character ~= pa_player()
     then
         return
     end
-    local tabs = pa_tabs()
+    tabs = tabs or pa_tabs()
     if not tabs then
         return
     end
@@ -164,36 +218,57 @@ local function pa_restore(keep)
         end
     end
     if not keep then
-        saved.finder_chat_filters = nil
+        saved[field] = nil
     end
     if changed and EA_ChatWindow and type(EA_ChatWindow.OnSettingsChanged) == "function" then
         EA_ChatWindow.OnSettingsChanged()
     end
 end
 
-local function pa_hide(filter)
-    local record = PartyAd.saved.finder_chat_filters
-    if type(record) == "table" and record.filter ~= filter then
-        pa_restore(false)
-        record = nil
-    end
-    -- Slot 9 is already suppressed by the client and carries native packets.
-    if filter == SystemData.ChatLogFilters.CHANNEL_9 then
-        return true
-    end
-    local tabs = pa_tabs()
-    if not tabs then
-        return false
-    end
-    if type(record) ~= "table" or record.owner ~= character or type(record.tabs) ~= "table" then
+local function pa_restore(keep)
+    pa_restore_filter("finder_chat_filters", keep)
+    pa_restore_filter("finder_notice_filters", keep)
+end
+
+local function pa_hide_filter(field, filter, tabs)
+    local record = PartyAd.saved[field]
+    if
+        type(record) ~= "table"
+        or record.owner ~= character
+        or record.filter ~= filter
+        or type(record.tabs) ~= "table"
+    then
         record = { owner = character, filter = filter, tabs = {} }
     end
     for display, caption in pairs(tabs) do
         if LogDisplayGetFilterState(display, "Chat", filter) == true then
             record.tabs[display] = caption
-            PartyAd.saved.finder_chat_filters = record
+            PartyAd.saved[field] = record
             LogDisplaySetFilterState(display, "Chat", filter, false)
         end
+    end
+end
+
+-- Changing the shared notice preference never exposes the packet channel.
+-- Slot 9 already hides native packets, but its notices are ordinary chat.
+local function pa_hide(filter)
+    local native = filter == SystemData.ChatLogFilters.CHANNEL_9
+    local saved = PartyAd.saved
+    local tabs = pa_tabs()
+    if not tabs then
+        return native
+    end
+    local record = saved.finder_chat_filters
+    if type(record) == "table" and record.filter ~= filter then
+        pa_restore_filter("finder_chat_filters", false, tabs)
+    end
+    if not native then
+        pa_hide_filter("finder_chat_filters", filter, tabs)
+    end
+    if saved.finder_hide_channel_notices ~= false then
+        pa_hide_filter("finder_notice_filters", CHANNEL_NOTICE_FILTER, tabs)
+    else
+        pa_restore_filter("finder_notice_filters", false, tabs)
     end
     return true
 end
@@ -246,6 +321,10 @@ local function pa_set(state, reason, number, filter)
     local needs_slot = enabled and (state == "connecting" or state == "joining" or state == "waiting")
     local owned = character ~= nil and PartyAd.saved.finder_channel_owner == character
     local track_loading = (connected or pending) and pa_event("LOADING_END") ~= nil
+    -- Shutdown keeps the restoration record in case chat saved its tabs first.
+    if ready and not connected and not pending then
+        pa_restore_filter("finder_notice_filters", false)
+    end
     if not track_loading then
         loading = false
     end
@@ -276,6 +355,9 @@ local function pa_set(state, reason, number, filter)
     current.ready, current.enabled, current.state, current.reason = ready, enabled, state, reason
     current.connected, current.needs_slot, current.owned = connected, needs_slot, owned
     current.number, current.filter = number, filter
+    if C.reset_members then
+        C.reset_members()
+    end
     if type(Enemy) == "table" and type(Enemy.OnPartyAdFinderChanged) == "function" then
         pcall(Enemy.OnPartyAdFinderChanged)
     end
@@ -294,7 +376,7 @@ end
 
 -- Never claim a pre-existing channel. Disable waits for an in-flight join and
 -- leaves only after confirming the character and the exact channel name.
-local function pa_reconcile(dispatch, expired, number, filter, free)
+local function pa_reconcile(dispatch, expired, number, filter, free, channels)
     local saved = PartyAd.saved
     local player = pa_player()
     if character and player and character ~= player then
@@ -302,6 +384,12 @@ local function pa_reconcile(dispatch, expired, number, filter, free)
         return
     end
     character = character or player
+    -- During travel a partial map proves nothing about an empty slot.
+    -- A different name occupying the old slot is conclusive.
+    local record = saved.finder_chat_filters
+    if not number and channels and type(record) == "table" and channels[record.filter] then
+        pa_restore_filter("finder_chat_filters", false)
+    end
     -- On a zone transfer even a non-empty map can initially list Region alone.
     -- Never treat that initial snapshot as a deliberate player leave.
     if not player or free == nil or (recovering and not number) then
@@ -339,6 +427,15 @@ local function pa_reconcile(dispatch, expired, number, filter, free)
             -- hidden through leave confirmation, including moves and new tabs.
             if number then
                 pa_hide(filter)
+            end
+            -- A same-frame disable may have collided with a renewal.
+            -- Keep the tab hidden and retry only on a freshly verified slot.
+            if dispatch and number and final_end then
+                if PartyAd.send_chat_command("/" .. number .. " " .. final_end, true) then
+                    final_end = nil
+                end
+                pa_set("leaving")
+                return
             end
             if dispatch and number and not request and saved.finder_channel_owner ~= character then
                 -- A player-owned membership stays joined. Give the last echo
@@ -398,6 +495,7 @@ end
 
 -- Public lifecycle. Reading names is a local client call, never a server query.
 function C.start()
+    final_end = nil
     ready = true
     enabled = PartyAd.saved.use_finder == true
     character = pa_player()
@@ -429,11 +527,13 @@ function C.retry()
     return true
 end
 
-function C.stop(sent_end)
+function C.stop(sent_end, deferred_end)
+    final_end = deferred_end
     local manually_joined = bound and not current.owned
     enabled, bound, recovering = false, nil, nil
     if
         request
+        or final_end
         or (character and PartyAd.saved.finder_channel_owner == character)
         or (manually_joined and sent_end and PartyAd.saved.finder_chat_filters)
     then
@@ -452,6 +552,7 @@ function C.stop(sent_end)
 end
 
 function C.shutdown()
+    final_end = nil
     ready, enabled, loading, bound, request, recovering = false, false, false, nil, nil, nil
     pa_restore(true)
     pa_set("off")
@@ -467,11 +568,15 @@ function C.send(body)
     if not current.connected or loading or not pa_body_valid(body) or character ~= pa_player() then
         return false, errors.unavailable
     end
-    local number, filter, free = pa_scan()
+    local number, filter, free, channels = pa_scan()
     -- New chat tabs need not raise a settings event. Refresh their display
     -- filters at this low-frequency boundary instead of running an idle poll.
-    if filter ~= current.filter or filter ~= SystemData.ChatLogFilters.CHANNEL_9 then
-        pa_reconcile(false, false, number, filter, free)
+    if
+        filter ~= current.filter
+        or filter ~= SystemData.ChatLogFilters.CHANNEL_9
+        or PartyAd.saved.finder_hide_channel_notices ~= false
+    then
+        pa_reconcile(false, false, number, filter, free, channels)
     end
     if not current.connected or filter ~= current.filter then
         return false, current.reason
@@ -501,6 +606,9 @@ end
 
 function PartyAd.OnFinderChannelLoading()
     loading = true
+    if C.reset_members then
+        C.reset_members()
+    end
 end
 
 function PartyAd.OnFinderChannelLoaded()
@@ -515,6 +623,9 @@ function PartyAd.OnFinderChannelsUpdated()
 end
 
 function PartyAd.OnFinderChatTabsUpdated()
+    if C.reset_members then
+        C.reset_members()
+    end
     if not loading and (current.connected or current.state == "leaving") then
         pa_reconcile(false, false, pa_scan())
     end

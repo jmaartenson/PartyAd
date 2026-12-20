@@ -3,7 +3,7 @@
 local W = PartyAdWindow
 local ui = W.ui
 local b, f, m, l = W.name, ui.finder, ui.mini, ui.launcher
-local ready, mini_built, changing
+local ready, mini_built, changing, mini_tools
 local locks = { [l] = "finder_launcher_locked", [m] = "finder_mini_locked" }
 local positions = { [l] = "finder_launcher_position", [m] = "finder_mini_position" }
 
@@ -92,15 +92,47 @@ function W.OnFloatingUp()
     end
 end
 
-function W.OnFloatingLock()
-    local name = SystemData.ActiveWindow.name
+local function paw_toggle_lock(name)
     local field = locks[name]
     if not field then
         return
     end
     PartyAd.saved[field] = not PartyAd.saved[field]
     WindowSetMovable(name, not PartyAd.saved[field])
+end
+
+function W.OnFloatingLock()
+    paw_toggle_lock(SystemData.ActiveWindow.name)
     W.OnFloatingOver()
+end
+
+-- A native menu callback runs with the menu item as the active window.
+-- Use the launcher explicitly so Compact view keeps its independent lock.
+local function paw_lock_launcher()
+    paw_toggle_lock(l)
+end
+
+function W.OnLauncherMenu()
+    local menu = EA_Window_ContextMenu
+    if
+        type(menu) ~= "table"
+        or type(menu.CreateContextMenu) ~= "function"
+        or type(menu.AddMenuItem) ~= "function"
+        or type(menu.Finalize) ~= "function"
+    then
+        W.OnFloatingLock()
+        return
+    end
+    W.HideWidgetTip()
+    menu.CreateContextMenu(l)
+    menu.AddMenuItem(
+        ui.wide("List Finder members"),
+        PartyAd.finder_channel.list_members,
+        not PartyAd.get_finder_channel_state().connected,
+        true
+    )
+    menu.AddMenuItem(ui.wide(PartyAd.saved[locks[l]] and "Unlock icon" or "Lock icon"), paw_lock_launcher, false, true)
+    menu.Finalize()
 end
 
 local function paw_choices()
@@ -130,7 +162,7 @@ local function paw_launcher(status)
     if not active then
         return
     end
-    local mode = status.mode == "seeking" and "LFG" or status.full and "Full" or "LFM"
+    local mode = status.mode == "seeking" and "LFG" or status.full and "Full" or status.paused and "Idle" or "LFM"
     local tint = status.mode == "seeking" and ui.green or status.full and ui.gold or ui.blue
     if not status.confirmed then
         mode, tint = status.pending and "..." or "!", ui.gold
@@ -148,54 +180,73 @@ end
 function W.OnFloatingOver()
     local name = SystemData.ActiveWindow.name
     local s = PartyAd.finder.status()
-    local lines = { "PartyAd " .. PartyAd.VERSION }
+    if name == m then
+        W.ShowWidgetTip(m, s.mode == "seeking" and "Open Find a group." or "Open Recruit players.")
+        return
+    end
+    local lines = {}
     if s.mode ~= "idle" then
-        local state = s.mode == "seeking" and "Looking for a group" or "Recruiting"
+        local state = s.mode == "seeking" and "Looking for a group" or s.paused and "Not recruiting" or "Recruiting"
         if not s.confirmed then
             state = s.pending and "Listing..." or "Listing unconfirmed"
         end
         lines[#lines + 1] = state .. "  /  " .. W.TimeLabel(s) .. " left"
     end
     if s.mode == "leading" then
-        local role = PartyAd.finder_local_role
-        local letter = role and PartyAd.finder.protocol.letter[role] or PartyAd.finder.local_role()
+        local role = PartyAd.get_party_self_role()
+        local letter = PartyAd.finder.protocol.letter[role == "auto" and PartyAd.get_detected_self_role() or role]
         if ui.roles[letter] then
             lines[#lines + 1] = "Your role  /  " .. ui.roles[letter]
         end
         lines[#lines + 1] = ui.activity(s.activity) .. "  /  " .. (s.size or 1) .. "/6"
         if s.full then
-            lines[#lines + 1] = "Full. Finder reopens vacancies."
-        end
-        if not W.IsShowing() then
-            lines[#lines + 1] = "Note updates, chat scanning and Auto Inviter are paused."
+            lines[#lines + 1] = "Full. Finder will list any open spots."
         end
     elseif s.mode == "seeking" then
-        lines[#lines + 1] = ui.role_text(PartyAd.saved.finder_roles)
+        local roles = PartyAd.saved.finder_roles
+        lines[#lines + 1] = #roles > 1 and ui.role_hint(roles, true) or ui.role_text(roles)
         for _, label in ipairs(paw_choices()) do
             lines[#lines + 1] = label
         end
     else
-        lines[#lines + 1] = ui.connection() or "Click to open or close PartyAd."
+        lines[#lines + 1] = PartyAd.recruit_state and PartyAd.get_purpose()
+            or ui.connection()
+            or "Click to open or close the window."
     end
-    lines[#lines + 1] = PartyAd.saved[locks[name]] and "Right-click to unlock." or "Drag to move. Right-click to lock."
+    if PartyAd.recruit_state == "paused" then
+        lines[#lines + 1] = "Note updates and auto-invites are paused."
+    end
+    lines[#lines + 1] = PartyAd.saved[locks[l]] and "Right-click for members or to unlock."
+        or "Drag to move. Right-click for members or to lock."
     W.ShowWidgetTip(name, table.concat(lines, "\n"))
 end
 
--- Compact actions. A stopped listing is a draft until Go LFG is clicked.
-local function paw_quick()
-    local F = PartyAd.finder
-    if F.status().mode ~= "idle" then
-        F.stop()
-    elseif not PartyAd.saved.use_finder then
-        W.ShowFinderSettings()
-    elseif ui.connection() or #paw_choices() == 0 or PartyAd.saved.finder_roles == "" then
-        W.ShowFinder()
-    else
-        ui.report(F.seek())
-    end
-    W.RefreshFinder("status")
+-- Compact view represents a live listing or an explicit recruiting session.
+local function paw_purpose()
+    local key = PartyAd.get_purpose_mode()
+    return key == PartyAd.PURPOSE_CUSTOM_KEY and PartyAd.get_purpose() or ui.activity(key)
 end
 
+function W.CanCompact()
+    return PartyAd.finder.status().mode ~= "idle" or (PartyAd.recruit_state ~= nil and PartyAd.get_purpose() ~= "")
+end
+
+function W.StartListedRecruiting()
+    if ready and not PartyAd.recruit_state and (W.IsShowing() or W.FinderShowing() or WindowGetShowing(m)) then
+        PartyAd.set_recruit_state("active")
+    end
+end
+
+local function paw_stop()
+    if PartyAd.finder.status().mode ~= "idle" then
+        PartyAd.finder.stop()
+    elseif PartyAd.recruit_state then
+        PartyAd.set_recruit_state(nil)
+    end
+    W.Show()
+end
+
+local mini_group, privacy_hint, missing_hint
 local function paw_mini()
     if mini_built then
         return
@@ -205,68 +256,135 @@ local function paw_mini()
     ui.image(m, "Horn", 16, 18, 42, "PartyAd_Horn")
     ui.label(m, "Title", 65, 13, 204, "", ui.green)
     ui.label(m, "Detail", 65, 40, 204, "", ui.ink, ui.small)
+    ui.label(m, "Mode", 65, 13, 55, "", ui.blue)
+    ui.label(m, "Timer", 288, 13, 78, "", ui.green, ui.small, "center")
+    ui.image(m, "Privacy", 65, 38, 24)
+    ui.label(m, "PartySize", 92, 38, 43, "", ui.gold, ui.small, "center")
+    ui.label(m, "Missing", 144, 38, 124, "", ui.ink, ui.small, "leftcenter")
+    ui.bind(m .. "Privacy", nil, function()
+        return privacy_hint
+    end)
+    ui.bind(m .. "Missing", nil, function()
+        return missing_hint
+    end)
+    ui.build_tools(m)
+    ui.fill(m, "ToolsLine", 18, 68, 442, 1, 68, 73, 82)
     ui.link(m, "Less", 270, 30, 46, "-5m", function()
         W.AdjustTime(-5)
-    end, "Remove five minutes.")
+    end, "Remove 5 minutes.")
     ui.link(m, "More", 316, 30, 49, "+5m", function()
         W.AdjustTime(5)
-    end, "Add five minutes.")
-    ui.link(m, "Stop", 365, 30, 78, "Stop", paw_quick, function()
-        if not PartyAd.saved.use_finder then
-            return "Open Settings to enable Finder."
-        end
-        if ui.connection() then
-            return "Open Finder to check the connection."
-        end
-        return PartyAd.finder.status().mode == "idle" and "List your selected roles and activities."
-            or "Withdraw your listing. Stay in your party."
-    end)
-    -- Closing the strip is independent of the listing and the full windows.
+    end, "Add 5 minutes.")
+    ui.link(m, "Stop", 365, 30, 78, "Stop", paw_stop, ui.stop_hint)
     ui.bind(ui.make(m, "Close", "Button_DefaultWindowClose", 443, 24, 37, 37, true), function()
-        WindowSetShowing(m, false)
-    end, "Hide Compact view without stopping Finder. Use /partyad compact to reopen it.")
+        if PartyAd.finder.status().mode == "idle" then
+            W.CloseFullViews()
+        else
+            WindowSetShowing(m, false)
+        end
+    end, function()
+        if PartyAd.finder.status().mode == "idle" then
+            return "Close and stop recruiting."
+        end
+        if PartyAd.recruit_state == "active" then
+            return "Hide and pause recruiting tools. Stay listed."
+        end
+        return "Hide and stay listed."
+    end)
     mini_built = true
+end
+
+local function paw_refresh_mini_tools()
+    local show = ui.refresh_tools(m)
+    if show == mini_tools then
+        return
+    end
+    mini_tools = show
+    ui.show(m .. "ToolsLine", show)
+    local height = show and 120 or 88
+    WindowSetDimensions(m, 480, height)
+    WindowSetDimensions(m .. "Base", 472, height - 16)
+    WindowSetDimensions(m .. "Edge", 480, height)
+    if show then
+        local x, y = WindowGetScreenPosition(m)
+        local scale = WindowGetScale("Root")
+        if x and y and scale and scale > 0 then
+            paw_place(m, x / scale, y / scale, 480, height)
+        end
+    end
+end
+
+-- The party row uses the same visibility and role data as Recruit. No
+-- roster reads, resizing or role formatting belong on the countdown path.
+local function paw_compact_group(s)
+    local manual = s.mode == "idle"
+    local needs = not manual and s.own and s.own.needs or PartyAd.finder.current_needs()
+    local size = manual and 6 - needs.spots or s.size
+    local icon, hint = ui.privacy(6 - size)
+    privacy_hint = hint:match("^[^.]+%.") or hint
+    ui.set_icon(m .. "Privacy", icon, icon == 370 and 64 or 32)
+    ui.text(m .. "PartySize", size .. "/6", ui.gold)
+    local full = size == 6
+    local open = not full and (needs.tank + needs.healer + needs.dps) > 0
+    local purpose = manual and paw_purpose() or ui.activity(s.activity)
+    ui.text(m .. "Mode", open and "LFM" or "Group", open and ui.blue or ui.muted)
+    ui.text(m .. "Title", ui.fit(m .. "Title", purpose, 163), ui.gold)
+    local missing = full and "Full" or not open and "No open roles" or ui.needs(needs, 6)
+    ui.text(m .. "Missing", missing, open and ui.ink or ui.muted)
+    missing_hint = open and "Need " .. ui.needs(needs) or missing
 end
 
 local function paw_mini_refresh(time_only)
     local s = PartyAd.finder.status()
-    local idle = s.mode == "idle"
-    local reason = idle and (not PartyAd.saved.use_finder and ui.finder_off_hint or ui.connection())
-    local title = idle and "Off" or s.full and "Full" or s.mode == "leading" and "Recruiting" or "LFG"
-    if not idle and not s.confirmed then
-        title = s.pending and "Listing..." or "No echo"
-    end
-    ui.text(m .. "Title", title .. "  /  " .. W.TimeLabel(s), idle and ui.muted or ui.green)
-    local seconds = idle and PartyAd.saved.finder_minutes * 60 or s.remaining or 0
-    ui.action(m .. "Less", "-5m", reason or seconds <= 300)
-    ui.action(m .. "More", "+5m", reason or seconds >= 14400)
-    if time_only then
-        return
-    end
-    local detail, action
-    if s.mode == "leading" then
-        detail = ui.activity(s.activity) .. "  /  " .. tostring(s.size or 1) .. "/6"
-    else
-        local list = paw_choices()
-        local roles = PartyAd.saved.finder_roles
-        if not PartyAd.saved.use_finder then
-            detail, action = "Finder disabled", "Settings"
-        elseif reason then
-            detail = "Finder offline"
-            action = "Open"
-        elseif #list == 0 or roles == "" then
-            detail = roles == "" and (#list == 0 and "Set up Finder" or "Choose roles") or "Choose activities"
-            action = "Open"
+    local manual, group = s.mode == "idle", s.mode ~= "seeking"
+    if not time_only then
+        if not W.CanCompact() then
+            WindowSetShowing(m, false)
+            return
+        end
+        paw_refresh_mini_tools()
+        ui.show(m .. "Less", not manual)
+        ui.show(m .. "More", not manual)
+        ui.show(m .. "Timer", group and not manual)
+        ui.action(m .. "Stop", "Stop", false, s.mode)
+        if mini_group ~= group then
+            mini_group = group
+            ui.show(m .. "Mode", group)
+            WindowClearAnchors(m .. "Title")
+            WindowSetDimensions(m .. "Title", group and 166 or 204, 26)
+            WindowAddAnchor(m .. "Title", "topleft", m, "topleft", group and 120 or 65, 13)
+            ui.show(m .. "Detail", not group)
+            ui.show(m .. "PartySize", group)
+            ui.show(m .. "Missing", group)
+            ui.show(m .. "Privacy", group)
+            for _, key in ipairs({ "Less", "More" }) do
+                WindowClearAnchors(m .. key)
+                WindowAddAnchor(m .. key, "topleft", m, "topleft", key == "Less" and 270 or 316, group and 39 or 30)
+            end
+        end
+        if group then
+            paw_compact_group(s)
         else
+            local list, roles = paw_choices(), PartyAd.saved.finder_roles
             local label = #list == 1 and list[1] or #list .. " activities"
-            detail = ui.role_text(roles) .. "  /  " .. label
+            local detail = ui.role_text(roles) .. "  /  " .. label
             if #detail > 26 then
                 detail = roles .. "  /  " .. label
             end
+            ui.text(m .. "Detail", detail, ui.ink)
         end
     end
-    ui.text(m .. "Detail", detail, ui.ink)
-    ui.action(m .. "Stop", idle and (action or "Go LFG") or "Stop", false, s.mode)
+    if manual then
+        return
+    end
+    local time = s.confirmed and W.TimeLabel(s) or s.pending and "Listing..." or "Unconfirmed"
+    local color = s.confirmed and ui.green or ui.gold
+    if group then
+        ui.text(m .. "Timer", time, color)
+    else
+        ui.text(m .. "Title", "LFG  /  " .. time, color)
+    end
+    ui.timer_actions(m, s.remaining or 0)
 end
 
 -- Only a full view or an active listing needs ongoing finder updates.
@@ -280,6 +398,32 @@ function W.FinderShowing()
     return ready and WindowGetShowing(f) or false
 end
 
+function W.CompactShowing()
+    return ready and mini_built and WindowGetShowing(m)
+end
+
+function W.RefreshRecruitTools()
+    if not ready then
+        return
+    end
+    if W.IsShowing() then
+        ui.refresh_tools(b)
+    elseif W.FinderShowing() then
+        ui.refresh_tools(f)
+    elseif mini_built and WindowGetShowing(m) then
+        paw_mini_refresh(false)
+    end
+end
+
+function W.CheckRecruitClose()
+    if not ready or changing or W.IsShowing() or W.FinderShowing() or WindowGetShowing(m) then
+        return
+    end
+    if PartyAd.recruit_state then
+        PartyAd.set_recruit_state(PartyAd.finder.status().mode == "leading" and "paused" or nil)
+    end
+end
+
 function W.EnterRecruit()
     if not ready then
         return
@@ -290,6 +434,7 @@ function W.EnterRecruit()
     end
     WindowSetShowing(m, false)
     W.BuildRecruit()
+    ui.refresh_tools(b)
     paw_visible(true)
 end
 
@@ -302,6 +447,7 @@ function W.LeaveRecruit()
     if not changing and not W.FinderShowing() then
         paw_visible(false)
     end
+    W.CheckRecruitClose()
 end
 
 local function paw_hide_full()
@@ -317,23 +463,74 @@ local function paw_hide_full()
 end
 
 function W.ShowMini()
-    if not ready then
+    if not ready or not W.CanCompact() then
         return
     end
+    changing = true
     paw_hide_full()
     paw_mini()
     paw_mini_refresh(false)
     WindowSetShowing(m, true)
+    if PartyAd.recruit_state then
+        PartyAd.register_runtime_events()
+    end
+    changing = false
+end
+
+local function paw_close_views()
+    paw_hide_full()
+    if ready then
+        WindowSetShowing(m, false)
+    end
+end
+
+-- Only closing the last manual recruiting view needs a confirmation.
+-- Listing changes and tab switches never go through this dialog.
+local close_pending
+local function paw_confirm_close()
+    if close_pending then
+        return
+    end
+    local owner = W.IsShowing() and b or W.FinderShowing() and f or m
+    local function cancel()
+        close_pending = nil
+    end
+    local function stop()
+        close_pending = nil
+        if ready and WindowGetShowing(owner) and PartyAd.recruit_state and PartyAd.finder.status().mode == "idle" then
+            paw_close_views()
+        end
+    end
+    if DialogManager and type(DialogManager.MakeTwoButtonDialog) == "function" then
+        close_pending = true
+        local ok, shown = pcall(
+            DialogManager.MakeTwoButtonDialog,
+            ui.wide("Close this window and stop recruiting?"),
+            ui.wide("Stop"),
+            stop,
+            ui.wide("Cancel"),
+            cancel,
+            nil,
+            nil,
+            nil,
+            nil,
+            DialogManager.TYPE_MODAL
+        )
+        if ok and shown ~= false then
+            return
+        end
+        close_pending = nil
+    end
+    PartyAd.print("Stop recruiting before closing this window.")
 end
 
 function W.CloseFullViews()
-    if PartyAd.finder.status().mode ~= "idle" and ready then
+    if ready and PartyAd.finder.status().mode ~= "idle" then
         W.ShowMini()
+    elseif ready and PartyAd.recruit_state then
+        paw_confirm_close()
     else
-        paw_hide_full()
-        if ready then
-            WindowSetShowing(m, false)
-        end
+        paw_close_views()
     end
 end
 
@@ -341,17 +538,18 @@ function W.ShowFinder()
     if not ready then
         return
     end
+    W.settings_draft = nil
     changing = true
     if W.IsShowing() then
         W.HideRecruit()
     end
-    changing = false
     WindowSetShowing(m, false)
     if not W.FinderShowing() then
         paw_move(f, b)
         W.OpenFinder()
         WindowSetShowing(f, true)
     end
+    changing = false
     paw_visible(true)
     W.RefreshFinder("show")
 end
@@ -362,6 +560,9 @@ function W.RefreshFinder(reason)
     end
     local tick = reason == "time"
     paw_launcher(PartyAd.finder.status())
+    if not tick and W.FinderShowing() then
+        ui.refresh_tools(f)
+    end
     if W.FinderShowing() then
         W.DrawFinder(tick)
     elseif W.IsShowing() then

@@ -84,7 +84,8 @@ end
 
 function PartyAd.print_help()
     PartyAd.print("/partyad to toggle the UI.")
-    PartyAd.print("/partyad finder [on|off|retry|stop], /partyad compact")
+    PartyAd.print("/partyad finder [on|off|retry|stop|who], /partyad compact")
+    PartyAd.print("/partyad who lists Finder channel members in chat.")
     PartyAd.print("/partyad update note, /partyad advertise, /partyad clear note, /partyad autonote <on|off|toggle>")
     PartyAd.print("/partyad targets <t> <h> <d>, /partyad purpose <text>, /partyad purposepreset <name|custom>")
     PartyAd.print("/partyad altspec <on|off|toggle>, /partyad lfgscan <on|off|toggle>")
@@ -164,6 +165,7 @@ local function pa_handle_targets(args)
     PartyAd.saved.desired_healers = tonumber(args[3]) or 0
     PartyAd.saved.desired_dps = tonumber(args[4]) or 0
     PartyAd.normalize_targets()
+    if PartyAd.finder then PartyAd.finder.settings_changed("targets") end
     PartyAd.refresh_window()
     PartyAd.print_status()
 end
@@ -171,6 +173,7 @@ end
 local function pa_handle_purpose(_, raw_msg)
     local purpose = tostring(raw_msg or "")
     purpose = string.gsub(purpose, "^%s*[^%s]+", "")
+    if PartyAd.finder and PartyAd.finder.propose_purpose(PartyAd.PURPOSE_CUSTOM_KEY, purpose) then return end
     PartyAd.set_purpose(purpose)
     PartyAd.refresh_window()
     pa_print_current_purpose()
@@ -188,6 +191,9 @@ local function pa_handle_purposepreset(args)
     end
 
     local key = pa_lower(args[2])
+    local preset = PartyAd.find_purpose_preset(key)
+    if PartyAd.finder and (key == PartyAd.PURPOSE_CUSTOM_KEY or (preset and PartyAd.is_purpose_preset_available(preset)))
+        and PartyAd.finder.propose_purpose(key) then return end
     local ok = PartyAd.set_purpose_mode(key)
     if not ok then
         PartyAd.print("[Error] Unknown preset: " .. tostring(args[2] or ""))
@@ -334,7 +340,7 @@ local function pa_handle_yourrole(args)
         return
     end
 
-    PartyAd.saved.self_role_override = normalized
+    PartyAd.set_self_role(normalized)
     PartyAd.refresh_window()
     PartyAd.print("Your role: " .. PartyAd.get_self_role_override())
 end
@@ -350,7 +356,12 @@ local function pa_resolve_command(args)
     return cmd
 end
 
+local function pa_handle_who()
+    PartyAd.finder_channel.list_members()
+end
+
 local PA_SLASH_HANDLERS = {
+    who = pa_handle_who,
     finder = function(args)
         local F=PartyAd.finder
         local action=pa_lower(args[2])
@@ -358,7 +369,8 @@ local PA_SLASH_HANDLERS = {
         elseif action=="on" or action=="off" then F.set_enabled(action=="on")
         elseif action=="stop" then F.stop()
         elseif action=="retry" then F.retry()
-        else PartyAd.print("/partyad finder [on|off|retry|stop]") end
+        elseif action=="who" then pa_handle_who()
+        else PartyAd.print("/partyad finder [on|off|retry|stop|who]") end
     end,
     compact = function() pa_call_window_action("ShowMini") end,
     show = pa_handle_show,
@@ -392,8 +404,9 @@ function PartyAd.on_slash(msg)
     local handler = PA_SLASH_HANDLERS[cmd]
     if type(handler) == "function" then
         handler(args, msg)
-        if PartyAd.finder and (cmd=="targets" or cmd=="detectedroles" or cmd=="yourrole" or cmd=="altspec"
-            or cmd=="purpose" or cmd=="purposepreset") then PartyAd.finder.settings_changed() end
+        if PartyAd.finder and (cmd=="detectedroles" or cmd=="yourrole" or cmd=="altspec") then
+            PartyAd.finder.settings_changed()
+        end
     else
         PartyAd.print_help()
     end

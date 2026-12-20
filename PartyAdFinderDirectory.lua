@@ -10,6 +10,7 @@ local retired, retired_order = {}, {}
 local count, tail, next_deadline = 0, 0, nil
 local people, groups, chat_rows = {}, {}, {}
 local players, cached_players = {}, -1
+local run_counts, run_players, cached_run, players_sorted = {}, {}, nil, false
 local cached_people, cached_groups, cached_revision = -1, -1, nil
 local cached_key, cached_chat, cached_count, cached_time
 local function pa_earlier(t)
@@ -43,6 +44,7 @@ function D.changed()
     F.changed()
 end
 function D.clear()
+    D.leader, F.party.previous = nil, nil
     for _, t in ipairs({
         D.rows,
         D.pending,
@@ -55,6 +57,8 @@ function D.clear()
         groups,
         people,
         players,
+        run_counts,
+        run_players,
     }) do
         pa_wipe(t)
     end
@@ -62,21 +66,31 @@ function D.clear()
     D.changed()
 end
 
--- A small bounded ring prevents a delayed offer from undoing an END.
-local function pa_retire(key, id, now)
+-- One high-water mark per ordered sender also covers old IDs we never
+-- observed. Legacy senders still need individual withdrawal records.
+local function pa_retire(key, id, now, expired_rev)
+    local serial = P.serial(id)
+    local token = serial and key or key .. "/" .. id
+    local prior = retired[token]
+    if
+        prior
+        and prior.expires > now
+        and ((prior.id == id and not prior.expired_rev) or P.older(serial, prior.serial))
+    then
+        return
+    end
     tail = tail % MAX_RETIRED + 1
     local old = retired_order[tail]
-    if old then
-        retired[old] = nil
+    if old and retired[old.token] == old then
+        retired[old.token] = nil
     end
-    local k = key .. "/" .. id
-    retired[k] = now + 300
-    retired_order[tail] = k
+    local record = { token = token, serial = serial, id = id, expires = now + 300, expired_rev = expired_rev }
+    retired[token], retired_order[tail] = record, record
 end
-local function pa_drop(key, now)
+local function pa_drop(key, now, expired_rev)
     local row = D.rows[key]
     if row then
-        pa_retire(key, row.id, now)
+        pa_retire(key, row.id, now, expired_rev)
         D.rows[key], D.pending[key] = nil, nil
         count = count - 1
     end
@@ -89,7 +103,9 @@ function D.check(now)
     local changed = false
     for key, row in pairs(D.rows) do
         if row.expires <= now then
-            pa_drop(key, now)
+            -- A late timer extension can renew a naturally expired offer.
+            -- An explicit END always retires the whole ID.
+            pa_drop(key, now, row.rev)
             changed = true
         elseif now >= row.heard + STALE then
             if not row.stale then
@@ -117,11 +133,17 @@ end
 -- rows, but a role change for the same character can change matching.
 local roster = {}
 function D.roster()
+    local previous_leader = D.leader
     local changed = false
     pa_wipe(roster)
-    for _, member in ipairs(PartyAd.get_party_members()) do
+    local members = PartyAd.get_party_members()
+    D.leader = nil
+    for _, member in ipairs(members) do
         local key = D.key(member.name)
-        if key ~= "" then
+        if key ~= "" and key ~= D.self then
+            if member.isGroupLeader and not PartyAd.is_party_leader() then
+                D.leader = key
+            end
             local role = PartyAd.get_member_role(member) or true
             if D.group[key] ~= role or D.pending[key] then
                 changed = true
@@ -139,10 +161,18 @@ function D.roster()
         end
     end
     roster, D.group = D.group, roster
-    if changed then
+    if changed or previous_leader ~= D.leader then
+        local reopened = changed and PartyAd.finder_manual_targets and F.party.reconcile(members, roster)
         D.changed()
+        -- The original group event ran before the settled roster restored
+        -- the request. Refresh the visible counter and note preview once.
+        if reopened and PartyAdWindow and PartyAdWindow.IsShowing and PartyAdWindow.IsShowing() then
+            local missing, counts = PartyAd.get_missing_counts()
+            PartyAdWindow.RefreshCounts(missing, counts)
+            PartyAdWindow.RefreshPreview(missing)
+        end
     end
-    return changed
+    return changed or previous_leader ~= D.leader, roster
 end
 function PartyAd.OnFinderIgnore()
     pa_wipe(D.ignored)
@@ -161,8 +191,11 @@ end
 function F.age(row)
     return row and row.heard and math.max(0, F.now() - row.heard) or nil
 end
+function D.fresh(row, now)
+    return row and row.expires > now and row.heard + STALE > now and not D.ignored[row.key]
+end
 function D.available(row, now)
-    return row and row.expires > now and row.heard + STALE > now and not D.ignored[row.key] and not D.group[row.key]
+    return D.fresh(row, now) and not D.group[row.key]
 end
 function D.fit(roles, needs, preferred)
     if not roles or not needs then
@@ -216,19 +249,31 @@ function F.receive(sender, body)
     end
     F.work.decodes = F.work.decodes + 1
     local row = P.decode(body)
-    if not row or (retired[key .. "/" .. row.id] or 0) > now then
+    if not row then
         return
     end
-    if old and old.id == row.id and row.rev <= old.rev then
+    row.serial = P.serial(row.id)
+    local prior = retired[row.serial and key or key .. "/" .. row.id]
+    if
+        prior
+        and prior.expires > now
+        and (
+            P.older(row.serial, prior.serial)
+            or (prior.id == row.id and (not prior.expired_rev or row.rev <= prior.expired_rev))
+        )
+    then
+        return
+    end
+    if old and ((old.id == row.id and row.rev <= old.rev) or P.older(row.serial, old.serial)) then
         return
     end
     if row.kind == "END" then
-        if old and old.id == row.id then
+        if old and (old.id == row.id or P.older(old.serial, row.serial)) then
+            F.party.remember_offer(old, now)
             pa_drop(key, now)
             D.changed()
-        else
-            pa_retire(key, row.id, now)
         end
+        pa_retire(key, row.id, now)
         return
     end
     if not old and count >= MAX_ROWS then
@@ -276,28 +321,55 @@ local function pa_before(a, b)
     return pa_latest(a, b)
 end
 
--- An unfiltered view of volunteers, independent of Recruit and the shortlist.
--- Reuse the validated rows. A heartbeat changes only their displayed age.
-function F.players()
+-- Count eligible volunteers once per directory change. Discovery links
+-- need no per-activity searches, sorting or matching on a clock tick.
+function F.activity_counts()
     local now = F.now()
     D.check(now)
     if cached_players == D.version then
-        return players
+        return run_counts
     end
     F.work.rebuilds = F.work.rebuilds + 1
+    pa_wipe(run_counts)
+    pa_wipe(run_players)
+    cached_run, players_sorted = nil, false
     local n = 0
     for _, row in pairs(D.rows) do
         if row.kind == "LFG" and D.available(row, now) then
             n = n + 1
             players[n] = row
+            for key in pairs(row.selected) do
+                run_counts[key] = (run_counts[key] or 0) + 1
+            end
         end
     end
     for i = #players, n + 1, -1 do
         players[i] = nil
     end
-    table.sort(players, pa_latest)
     cached_players = D.version
-    return players
+    return run_counts
+end
+
+-- Only sort when a player list is opened. Reuse its order for the selected run.
+function F.players(activity)
+    F.activity_counts()
+    if not players_sorted then
+        table.sort(players, pa_latest)
+        players_sorted = true
+    end
+    if not activity then
+        return players
+    end
+    if cached_run ~= activity then
+        pa_wipe(run_players)
+        for _, row in ipairs(players) do
+            if row.selected[activity] then
+                run_players[#run_players + 1] = row
+            end
+        end
+        cached_run = activity
+    end
+    return run_players
 end
 function F.groups()
     local now = F.now()
@@ -355,18 +427,19 @@ function F.discovered()
     people = {}
     pa_wipe(chat_rows)
     local missing = F.current_needs()
-    if not missing or missing.spots <= 0 then
-        return people
-    end
+    local open = missing and missing.spots > 0
+    -- Purpose and role determine order and actions, never who can be seen.
+    -- Planned matches lead, then other matches, same run, other runs and chat.
     for _, row in pairs(D.rows) do
-        if row.kind == "LFG" and row.selected[purpose] and D.available(row, now) then
-            row.role = D.fit(row.roles, missing, D.planned[row.key])
-            if row.role then
-                row.source, row.candidate, row.rr = "Finder", nil, nil
-                row.pending = D.pending[row.key] ~= nil
-                row.priority = D.planned[row.key] and 0 or 1
-                people[#people + 1] = row
-            end
+        if row.kind == "LFG" and D.available(row, now) then
+            local same_run = row.selected[purpose]
+            local planned = D.planned[row.key]
+            row.match = same_run and open and D.fit(row.roles, missing, planned)
+            row.role = row.match or row.roles:sub(1, 1)
+            row.source, row.candidate, row.rr = "Finder", nil, nil
+            row.pending = D.pending[row.key] ~= nil
+            row.priority = row.match and (planned and 0 or 1) or same_run and 2 or 3
+            people[#people + 1] = row
         end
     end
     if chat then
@@ -379,7 +452,7 @@ function F.discovered()
                         row.source = "Finder + LFG"
                         pa_details(row, c)
                     end
-                else
+                elseif open then
                     local role = P.letter[c.inferred_role or PartyAd.infer_lfg_candidate_role(c.message)]
                     row = {
                         key = key,
@@ -389,7 +462,7 @@ function F.discovered()
                         roles = role,
                         heard = c.heard,
                         changed = c.heard or -i,
-                        priority = 2,
+                        priority = 4,
                     }
                     pa_details(row, c)
                     chat_rows[key] = row

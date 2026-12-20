@@ -23,7 +23,7 @@ end
 function PartyAd.auto_inviter_is_active()
     local api = PartyAd.get_auto_inviter()
     return api ~= nil and api == PartyAd._auto_inviter and api.GetSessionOwner() == "PartyAd"
-        and PartyAdWindow ~= nil and PartyAdWindow.IsShowing()
+        and PartyAd.recruit_tools_active()
 end
 
 local function pa_auto_inviter_ended(reason)
@@ -40,7 +40,7 @@ function PartyAd.stop_auto_inviter()
 end
 
 function PartyAd.sync_auto_inviter(changed)
-    if not PartyAd.saved.use_auto_inviter or not PartyAdWindow or not PartyAdWindow.IsShowing() then
+    if not PartyAd.saved.use_auto_inviter or not PartyAd.recruit_tools_active() then
         PartyAd.stop_auto_inviter()
         return true
     end

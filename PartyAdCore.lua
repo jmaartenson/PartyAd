@@ -231,7 +231,7 @@ local function pa_reduce_target_overflow(t, h, d, party_size)
 end
 
 -- Party member extraction helpers.
-local function pa_get_member_career_line(member)
+function PartyAd.get_member_career_line(member)
     if type(member) ~= "table" then
         return nil
     end
@@ -855,7 +855,6 @@ function PartyAd.adjust_target(role_key, delta)
         end
         local saved = PartyAd.saved
         saved.desired_tanks, saved.desired_healers, saved.desired_dps = need.tank, need.healer, need.dps
-        PartyAd.finder_manual_targets = nil
         return PartyAd.set_target(role_key, value + delta)
     end
     local current
@@ -991,7 +990,7 @@ function PartyAd.get_member_role(member)
         return role
     end
 
-    local career_line = pa_get_member_career_line(member)
+    local career_line = PartyAd.get_member_career_line(member)
 
     return PartyAd.get_role_from_career_line(career_line)
 end
@@ -1009,7 +1008,7 @@ function PartyAd.build_alt_spec_lookup()
         if pdata and pdata.name and pdata.archtype and pdata.archtype > 0 then
             local key = pa_name_key(pdata.name)
             if key ~= "" then
-                lookup[key] = true
+                lookup[key] = pdata.archtype
             end
         end
     end
@@ -1031,7 +1030,7 @@ local function pa_detect_role_for_member(member, alt_lookup)
         return role
     end
 
-    local career_line = pa_get_member_career_line(member)
+    local career_line = PartyAd.get_member_career_line(member)
     career_line = pa_apply_alt_spec_transform(career_line)
     return PartyAd.get_role_from_career_line(career_line)
 end
@@ -1124,6 +1123,25 @@ function PartyAd.get_detected_self_role()
     return pa_detect_role_for_member(member, alt_lookup)
 end
 
+-- A leader can count themselves differently for this party without changing
+-- their saved role or the roles they offer when looking for a group.
+function PartyAd.get_party_self_role()
+    if PartyAd.party_roles and PartyAd.saved.use_detected_roles_for_needs then
+        local role = PartyAd.party_roles[pa_name_key(GameData.Player.name)]
+        if role then return role end
+    end
+    return PartyAd.finder_local_role or PartyAd.get_self_role_override()
+end
+
+function PartyAd.set_self_role(role)
+    if PartyAd.party_roles then
+        PartyAd.party_roles[pa_name_key(GameData.Player.name)] = nil
+        if not next(PartyAd.party_roles) then PartyAd.party_roles = nil end
+    end
+    PartyAd.finder_local_role = nil
+    PartyAd.saved.self_role_override = role
+end
+
 function PartyAd.get_self_role_menu()
     local detected_role = PartyAd.get_detected_self_role()
     local detected_label = pa_role_display_name(detected_role) or "Unknown"
@@ -1146,7 +1164,9 @@ local function pa_compute_missing_count(desired, current, use_detected_roles)
     return missing
 end
 
-function PartyAd.get_party_counts()
+-- Only Show party asks for rows. Reuse the same party and scoreboard reads
+-- for the visible roster and the counts used to build the two previews.
+function PartyAd.get_party_counts(rows)
     local counts = {
         tank = 0,
         healer = 0,
@@ -1155,7 +1175,8 @@ function PartyAd.get_party_counts()
     }
 
     local members = PartyAd.get_party_members()
-    if #members > 0 or PartyAd.finder_local_role or PartyAd.finder_manual_targets then
+    local count_self = #members > 0 or PartyAd.finder_local_role or PartyAd.finder_manual_targets
+    if count_self or rows then
         local local_member = pa_build_local_player_member()
         if local_member then
             local self_key = pa_name_key(local_member.name)
@@ -1177,46 +1198,57 @@ function PartyAd.get_party_counts()
     if GameData and GameData.Player and GameData.Player.name then
         self_key = pa_name_key(GameData.Player.name)
     end
-    local self_override = PartyAd.finder_local_role or PartyAd.get_self_role_override()
-    if self_override == PartyAd.SELF_ROLE_AUTO then
-        self_override = nil
-    end
+    local self_override = PartyAd.get_party_self_role()
+    local overrides = PartyAd.saved.use_detected_roles_for_needs and PartyAd.party_roles
+    local row_count = 0
 
     for i = 1, #members do
         local member = members[i]
-        local role
         local member_key = member and pa_name_key(member.name) or ""
-
-        if self_override and self_key ~= "" and member_key == self_key then
-            role = self_override
-        else
-            role = pa_detect_role_for_member(member, alt_lookup)
+        local mine = self_key ~= "" and member_key == self_key
+        local assigned = mine and self_override or overrides and overrides[member_key]
+        if assigned == PartyAd.SELF_ROLE_AUTO then assigned = nil end
+        local detected = (rows or not assigned) and pa_detect_role_for_member(member, alt_lookup)
+        local role = assigned or detected
+        if rows and member_key ~= "" then
+            row_count = row_count + 1
+            local row = rows[row_count] or {}
+            rows[row_count] = row
+            row.key, row.name, row.mine = member_key, pa_fix_name(member.name), mine
+            row.career_line = PartyAd.get_member_career_line(member)
+            row.detected, row.assigned = detected, assigned or nil
+            row.archtype = alt_lookup[member_key]
+            if mine and row_count > 1 then
+                table.remove(rows, row_count)
+                table.insert(rows, 1, row)
+            end
         end
 
-        if role and counts[role] ~= nil then
+        if (not mine or count_self) and role and counts[role] ~= nil then
             counts[role] = counts[role] + 1
             counts.total = counts.total + 1
         end
+    end
+    if rows then
+        for i = #rows, row_count + 1, -1 do rows[i] = nil end
     end
 
     return counts
 end
 
-function PartyAd.get_missing_counts()
-    local counts = PartyAd.get_party_counts()
+function PartyAd.get_missing_counts(rows)
+    local counts = PartyAd.get_party_counts(rows)
     local use_detected_roles = PartyAd.saved and PartyAd.saved.use_detected_roles_for_needs == true
-    -- While a manual Finder group is listed, compare against the original
-    -- roster plus its requested seats. Leave the saved requests untouched.
+    -- In manual mode only an explicit assignment consumes a request.
     local manual = not use_detected_roles and PartyAd.finder_manual_targets
-    local subtract_roles = use_detected_roles or manual ~= nil
     -- Five occupied groupmate slots mean full even if a career is unknown.
     local others = type(GetNumGroupmates) == "function" and GetNumGroupmates()
     local occupied = type(others) == "number" and others + 1 or counts.total
 
     local missing = {
-        tank = pa_compute_missing_count(manual and manual.tank or PartyAd.saved.desired_tanks, counts.tank, subtract_roles),
-        healer = pa_compute_missing_count(manual and manual.healer or PartyAd.saved.desired_healers, counts.healer, subtract_roles),
-        dps = pa_compute_missing_count(manual and manual.dps or PartyAd.saved.desired_dps, counts.dps, subtract_roles),
+        tank = manual and manual.tank or pa_compute_missing_count(PartyAd.saved.desired_tanks, counts.tank, use_detected_roles),
+        healer = manual and manual.healer or pa_compute_missing_count(PartyAd.saved.desired_healers, counts.healer, use_detected_roles),
+        dps = manual and manual.dps or pa_compute_missing_count(PartyAd.saved.desired_dps, counts.dps, use_detected_roles),
         spots = math.max(0, PartyAd.PARTY_SIZE - occupied),
     }
     missing.total = missing.tank + missing.healer + missing.dps
@@ -1276,7 +1308,7 @@ function PartyAd.get_player_realm_key()
     end
 
     local member = pa_build_local_player_member()
-    local career_line = pa_get_member_career_line(member)
+    local career_line = PartyAd.get_member_career_line(member)
     return pa_get_realm_from_career_line(career_line)
 end
 
@@ -5113,8 +5145,8 @@ function PartyAd.clear_partynote(is_manual)
     end
 end
 
-function PartyAd.build_advertise_text()
-    local missing = PartyAd.get_missing_counts()
+function PartyAd.build_advertise_text(missing)
+    missing = missing or PartyAd.get_missing_counts()
     local purpose = PartyAd.get_purpose()
 
     local base = "Party"
@@ -5127,7 +5159,7 @@ function PartyAd.build_advertise_text()
 
     local message
     local progress = pa_format_filled_wanted(missing)
-    if missing.total == 0 then
+    if missing.spots == 0 or missing.total == 0 then
         message = base .. " full for now!"
         if progress ~= "" then
             message = message .. " " .. progress
