@@ -100,7 +100,7 @@ function PartyAd.print_status()
     local missing, counts = PartyAd.get_missing_counts()
     local carry = PartyAd.saved.desired_carries or 0
     PartyAd.print("Targets: " .. PartyAd.saved.desired_tanks .. "T/" .. PartyAd.saved.desired_healers .. "H/" ..
-        PartyAd.saved.desired_dps .. "D" .. (carry > 0 and "/" .. carry .. " Carry" or ""))
+        PartyAd.saved.desired_dps .. "D" .. (carry > 0 and "/" .. carry .. (PartyAd.saved.use_anything and " Anything" or " Carry") or ""))
     PartyAd.print("Purpose preset: " .. PartyAd.get_purpose_mode())
     pa_print_purpose_status()
     PartyAd.print("Auto-update note: " .. tostring(PartyAd.saved.use_auto_partynote == true))

@@ -1,11 +1,11 @@
 PartyAd = PartyAd or {}
 
 -- Core constants shared across runtime logic and UI.
-PartyAd.VERSION = "0.3.2"
+PartyAd.VERSION = "0.3.3"
 PartyAd.ROLE_TANK = "tank"
 PartyAd.ROLE_HEALER = "healer"
 PartyAd.ROLE_DPS = "dps"
--- Carry is a party seat. It is never a player's career or personal LFG role.
+-- Carry and Anything share one target. Neither is a personal LFG role.
 PartyAd.target_fields = { tank = "desired_tanks", healer = "desired_healers", dps = "desired_dps", carry = "desired_carries" }
 PartyAd.SELF_ROLE_AUTO = "auto"
 PartyAd.PARTY_SIZE = 6
@@ -702,12 +702,38 @@ function PartyAd.ensure_saved_defaults()
     PartyAd.saved.purpose_mode = PartyAd.get_purpose_mode()
     PartyAd.saved.purpose = PartyAd.get_purpose()
     PartyAd.normalize_targets()
+    if PartyAd.minimums then PartyAd.minimums.defaults() end
     if PartyAd.finder and PartyAd.finder.defaults then PartyAd.finder.defaults() end
 end
 
 function PartyAd.target_count()
     local s = PartyAd.saved
     return s.desired_tanks + s.desired_healers + s.desired_dps + (s.desired_carries or 0)
+end
+
+-- In Party setup one target belongs to the player. When all six are
+-- allocated, move their previous spot rather than taking a Carry spot.
+function PartyAd.reserve_self_target(role, alt_lookup)
+    local s = PartyAd.saved
+    if not s.use_detected_roles_for_needs then return end
+    role = role or PartyAd.get_party_self_role()
+    if role == PartyAd.SELF_ROLE_AUTO then role = PartyAd.get_detected_self_role(alt_lookup) end
+    local field = PartyAd.target_fields[role]
+    if not field or role == "carry" then return end
+    local previous = PartyAd.target_fields[PartyAd._target_self_role]
+    PartyAd._target_self_role = role
+    if s[field] > 0 then return role end
+    if PartyAd.target_count() >= PartyAd.PARTY_SIZE then
+        -- Old saves and explicit slash targets may omit the player entirely.
+        if not previous or s[previous] == 0 then
+            previous = "desired_dps"
+            if s.desired_healers > s[previous] then previous = "desired_healers" end
+            if s.desired_tanks > s[previous] then previous = "desired_tanks" end
+        end
+        s[previous] = s[previous] - 1
+    end
+    s[field] = 1
+    return role
 end
 
 -- Discard excess manual overrides when the leader removes carry seats.
@@ -735,6 +761,7 @@ function PartyAd.normalize_targets()
     PartyAd.saved.desired_healers = h
     PartyAd.saved.desired_dps = d
     PartyAd.set_carry_target(pa_clamp_int(PartyAd.saved.desired_carries, 0, math.min(5, party_size - t - h - d)))
+    PartyAd.reserve_self_target()
 end
 
 local function pa_decrement_target_for_role(role_key)
@@ -783,6 +810,8 @@ function PartyAd.set_use_detected_roles_for_needs(enabled)
     PartyAd.saved.use_detected_roles_for_needs = enabled == true
     if was_enabled and PartyAd.saved.use_detected_roles_for_needs ~= true then
         pa_decrement_self_target_for_needed_roles()
+    elseif not was_enabled and enabled then
+        PartyAd.reserve_self_target()
     end
 end
 
@@ -799,9 +828,9 @@ function PartyAd.set_recruit_detection(enabled)
         s.desired_tanks,s.desired_healers,s.desired_dps=s.recruit_targets[1],s.recruit_targets[2],s.recruit_targets[3]
         s.desired_carries=s.recruit_targets[4] or 0
         s.recruit_targets=nil
-        PartyAd.normalize_targets()
     end
     s.use_detected_roles_for_needs=enabled
+    if enabled then PartyAd.normalize_targets() end
 end
 
 function PartyAd.set_use_lfg_scan(enabled)
@@ -824,6 +853,9 @@ end
 function PartyAd.set_target(role_key, value)
     local field = PartyAd.target_fields[role_key]
     if not field or not tonumber(value) then return false end
+    if tonumber(value) < 1 and role_key ~= "carry" and role_key == PartyAd.reserve_self_target() then
+        return false
+    end
     local other_sum = PartyAd.target_count() - PartyAd.saved[field]
     local capacity = PartyAd.PARTY_SIZE
     if not PartyAd.saved.use_detected_roles_for_needs then capacity = PartyAd.get_missing_counts().spots end
@@ -1099,13 +1131,12 @@ function PartyAd.get_self_role_override()
     return PartyAd.SELF_ROLE_AUTO
 end
 
-function PartyAd.get_detected_self_role()
+function PartyAd.get_detected_self_role(alt_lookup)
     local member = pa_build_local_player_member()
     if not member then
         return nil
     end
-    local alt_lookup = PartyAd.build_alt_spec_lookup()
-    return pa_detect_role_for_member(member, alt_lookup)
+    return pa_detect_role_for_member(member, alt_lookup or PartyAd.build_alt_spec_lookup())
 end
 
 -- A leader can count themselves differently for this party without changing
@@ -1125,6 +1156,7 @@ function PartyAd.set_self_role(role)
     end
     PartyAd.finder_local_role = nil
     PartyAd.saved.self_role_override = role
+    PartyAd.reserve_self_target()
 end
 
 function PartyAd.get_self_role_menu()
@@ -1221,6 +1253,7 @@ function PartyAd.get_party_counts(rows)
         for i = #rows, row_count + 1, -1 do rows[i] = nil end
     end
 
+    counts.own_role = PartyAd.reserve_self_target(own_role, alt_lookup)
     -- Reserve normal roles first. Only excess members can fill a carry
     -- automatically, and the leader never consumes one of those spots.
     if carrying then
@@ -1258,32 +1291,41 @@ function PartyAd.get_missing_counts(rows)
     local carry = manual and manual.carry or PartyAd.saved.desired_carries or 0
     if carry > 0 or (manual and manual.carry_total and manual.carry_total > 0) then
         missing.carry = pa_compute_missing_count(carry, counts.carry, use_detected_roles)
+        missing.anything = PartyAd.saved.use_anything
         missing.total = missing.total + missing.carry
         if manual then counts.carry = manual.carry_total - carry end
     end
 
+    if PartyAd.minimums then PartyAd.minimums.apply(missing) end
     return missing, counts
 end
 
-function PartyAd.format_need_text(missing)
+function PartyAd.format_spots(count, anything)
+    if anything then
+        return count .. (count == 1 and " spot, any role" or " spots, any role")
+    end
+    return count .. (count == 1 and " carry spot" or " carry spots")
+end
+
+function PartyAd.format_need_text(missing, short)
     local parts = {}
     if missing.tank > 0 then
-        parts[#parts + 1] = tostring(missing.tank) .. " " .. pa_pluralize(PartyAd.ROLE_TANK, missing.tank)
+        parts[#parts + 1] = missing.tank .. (short and "T" or " " .. pa_pluralize(PartyAd.ROLE_TANK, missing.tank))
     end
     if missing.healer > 0 then
-        parts[#parts + 1] = tostring(missing.healer) .. " " .. pa_pluralize(PartyAd.ROLE_HEALER, missing.healer)
+        parts[#parts + 1] = missing.healer .. (short and "H" or " " .. pa_pluralize(PartyAd.ROLE_HEALER, missing.healer))
     end
     if missing.dps > 0 then
-        parts[#parts + 1] = tostring(missing.dps) .. " dps"
+        parts[#parts + 1] = missing.dps .. (short and "D" or " dps")
     end
     if (missing.carry or 0) > 0 then
-        parts[#parts + 1] = missing.carry .. (missing.carry == 1 and " carry spot" or " carry spots")
+        parts[#parts + 1] = PartyAd.format_spots(missing.carry, missing.anything)
     end
 
     if #parts == 0 then
         return "none"
     end
-    return pa_join(parts, " / ")
+    return pa_join(parts, short and " " or " / ")
 end
 
 function PartyAd.format_current_summary(counts)
@@ -1298,7 +1340,8 @@ function PartyAd.format_current_summary(counts)
     }
 
     if (counts.carry or 0) > 0 then
-        parts[#parts + 1] = counts.carry .. (counts.carry == 1 and " carry" or " carries")
+        parts[#parts + 1] = PartyAd.saved.use_anything and PartyAd.format_spots(counts.carry, true)
+            or counts.carry .. (counts.carry == 1 and " carry" or " carries")
     end
     return "Current: " ..
         pa_join(parts, " / ") .. " (" ..
@@ -3092,7 +3135,7 @@ function PartyAd.can_use_lfg_social_lookup()
     return pa_should_run_lfg_scan() and pa_player_level_allows_lfg_social_lookup()
 end
 
-local function pa_lookup_candidate_rank(name)
+local function pa_lookup_candidate_rank(name, skip_cleanup)
     if PartyAd._lfg_scan_disable_autoband_lookup == true then
         return nil
     end
@@ -3103,9 +3146,10 @@ local function pa_lookup_candidate_rank(name)
     if type(AutoBand.get_realm_rank_lookup_result) == "function" then
         local ok_lookup, result = pcall(AutoBand.get_realm_rank_lookup_result, name, {
             allow_cache_fallback = true,
+            skip_cleanup = skip_cleanup,
         })
-        if ok_lookup and type(result) == "table" then
-            return result
+        if ok_lookup then
+            return type(result) == "table" and result or nil
         end
     end
 
@@ -3141,6 +3185,15 @@ local function pa_detail_number(value)
         return tonumber(digits)
     end
     return nil
+end
+
+-- A tooltip only needs this player's rank. Leave cache maintenance to AutoBand.
+function PartyAd.get_autoband_rr(name)
+    local detail = pa_lookup_candidate_rank(name, true)
+    local rr = detail and pa_detail_number(detail.rr)
+    if rr and rr >= 0 then
+        return math.floor(rr)
+    end
 end
 
 local function pa_normalize_career_name(value)
@@ -5107,7 +5160,15 @@ function PartyAd.build_partynote_text(missing)
     if missing.spots == 0 or missing.total == 0 then
         suffix = " - Full!"
     else
-        suffix = ((missing.carry or 0) > 0 and " - " or " - Need: ") .. PartyAd.format_need_text(missing)
+        local minimum = PartyAd.minimums and PartyAd.minimums.text(missing) or ""
+        local joiner = (missing.carry or 0) > 0 and " - " or " - Need: "
+        suffix = joiner .. PartyAd.format_need_text(missing)
+        if minimum ~= "" then
+            local room = PartyAd.PARTYNOTE_MAX_LEN - #PartyAd.PARTYNOTE_PREFIX - #base
+            if #suffix + 3 + #minimum > room then minimum = PartyAd.minimums.text(missing, "short") end
+            if #suffix + 3 + #minimum > room then suffix = " - " .. PartyAd.format_need_text(missing, true) end
+            suffix = suffix .. " - " .. minimum
+        end
     end
 
     local text = pa_build_partynote_with_suffix(base, suffix)
@@ -5181,21 +5242,21 @@ function PartyAd.build_advertise_text(missing)
             message = message .. " " .. progress
         end
     else
-        if (missing.carry or 0) > 0 then
-            message = "LFM " .. base .. " - " .. PartyAd.format_need_text(missing)
-        else
-            message = base .. " needs " .. PartyAd.format_need_text(missing)
-        end
-        if progress ~= "" then
-            message = message .. " " .. progress
-        end
         local suffix = PartyAd.get_auto_invite_suffix(leader)
         if not suffix or #suffix >= 220 then
             local open = pa_get_party_is_public_state() == true and not (IsWarBandActive and IsWarBandActive())
             suffix = (open and "; msg/join " or "; msg ") .. leader
         end
-        -- Keep the player link intact even if the purpose needs shortening.
-        return pa_truncate(message, 220 - #suffix) .. suffix
+        -- Shorten the purpose first so requirements and the player link survive.
+        local minimum = PartyAd.minimums and PartyAd.minimums.text(missing, "advert") or ""
+        local spots = (missing.carry or 0) > 0
+        local detail = (spots and " - " or " needs ") .. PartyAd.format_need_text(missing)
+        if progress ~= "" then detail = detail .. " " .. progress end
+        if minimum ~= "" then detail = detail .. " - " .. minimum end
+        local prefix = spots and "LFM " or ""
+        local budget = 220 - #suffix
+        base = pa_truncate(base, math.max(0, budget - #prefix - #detail))
+        return pa_truncate(prefix .. base .. detail, budget) .. suffix
     end
 
     return pa_truncate(message, 220)

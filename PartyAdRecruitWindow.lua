@@ -34,27 +34,6 @@ local function paw_contact(index)
     W.RefreshDiscovered()
 end
 
-local function paw_candidate_tip(index)
-    local row = state.rows[index]
-    if not row then
-        return ""
-    end
-    local details = ui.row_info(row)
-    if row.mine then
-        return details
-    end
-    if row.source == "LFG" then
-        return details .. "\nRole estimated from chat. Whisper to confirm."
-    end
-    if row.pending then
-        return details .. "\nInvite pending."
-    end
-    if paw_whisper_only(row) then
-        return details
-    end
-    return details .. "\nRight-click Invite to whisper first."
-end
-
 local function paw_invite_row()
     local index = tonumber(SystemData.ActiveWindow.name:match("Person(%d+)Action$"))
     return index and state.rows[index]
@@ -284,12 +263,12 @@ local function paw_discovered_rows()
         ui.fill(b, prefix .. "Shade", 437, y, 412, 43, shade, shade + 3, shade + 8)
         ui.image(b, prefix .. "Icon", 444, y + 6, 30)
         local baseline = y + 8
-        ui.label(b, prefix .. "Name", 484, baseline, 151, "", ui.ink, ui.font, "leftcenter")
-        ui.label(b, prefix .. "Role", 640, baseline, 66, "", ui.ink, ui.font, "leftcenter")
+        ui.label(b, prefix .. "Name", 484, baseline, 134, "", ui.ink, ui.font, "leftcenter")
+        ui.label(b, prefix .. "Role", 623, baseline, 83, "", ui.ink, ui.font, "leftcenter")
         ui.label(b, prefix .. "Age", 707, baseline, 50, "", ui.muted, ui.small, "center")
         local hit = ui.make(b, prefix .. "Detail", "Button_Default", 437, y, 270, 43, true)
         ui.bind(hit, nil, function()
-            return paw_candidate_tip(index)
+            return ui.row_info(state.rows[index], true)
         end)
         ui.bind(b .. prefix .. "Age", nil, "Time since the last Finder update or chat message.")
         local link = ui.link(b, prefix .. "Action", 757, baseline, 91, "", function()
@@ -464,7 +443,7 @@ function W.RefreshDiscovered()
         ui.portrait(slot .. "Icon", row)
         ui.text(
             slot .. "Name",
-            ui.fit(slot .. "Name", row.name, 150),
+            ui.fit(slot .. "Name", row.name, 133),
             row.mine and ui.gold or row.stale and ui.dim or ui.ink
         )
         local role = row.mine and #row.roles > 1 and row.roles or ui.roles[row.role] or "?"
@@ -524,20 +503,20 @@ local function paw_assign(letter)
 end
 local function paw_build_assignments()
     ui.image(b, "JoinIcon", 30, 338, 26)
-    local name = ui.label(b, "JoinName", 63, 339, 155, "", ui.gold, ui.font, "leftcenter")
+    local name = ui.label(b, "JoinName", 63, 339, 140, "", ui.gold, ui.font, "leftcenter")
     ui.bind(name, nil, function()
         return state.question and state.question.name
     end)
-    local offer = ui.label(b, "JoinOffer", 219, 339, 179, "", ui.muted, ui.small, "rightcenter")
+    local offer = ui.label(b, "JoinOffer", 205, 339, 193, "", ui.muted, ui.small, "rightcenter")
     ui.bind(offer, nil, function()
         local roles = state.question and state.question.roles
         return roles and ui.role_hint(roles)
     end)
     for i, letter in ipairs(role_keys) do
         local key = letter
-        ui.link(b, "Join" .. key, 24 + (i - 1) * 75, 368, 75, ui.roles[key], function()
+        ui.link(b, "Join" .. key, 24 + (i - 1) * 70, 368, key == "C" and 90 or 70, ui.roles[key], function()
             paw_assign(key)
-        end, key == "C" and "Count this player as a carry." or "Count this player in this role.")
+        end, key == "C" and "Use a spot open to any role." or "Count this player in this role.")
     end
     ui.link(b, "JoinSkip", 324, 368, 74, "Skip", function()
         if state.correcting then
@@ -611,7 +590,7 @@ paw_refresh_assignments = function(force)
     ui.show(b .. "JoinSkip", prompt)
     if prompt then
         ui.portrait(b .. "JoinIcon", question)
-        ui.text(b .. "JoinName", ui.fit(b .. "JoinName", question.name, 153))
+        ui.text(b .. "JoinName", ui.fit(b .. "JoinName", question.name, 138))
         local info = "Which spot?"
         if editing then
             info = "Counted as " .. ui.roles[PartyAd.finder.protocol.letter[question.role]]
@@ -646,16 +625,22 @@ function W.RefreshRecruitCounts(missing, counts)
     if W.roster_rows then
         paw_refresh_roster()
     end
+    local protected
     for _, role in ipairs(counters) do
         local key = role:lower()
+        local target = PartyAd.saved[PartyAd.target_fields[key]]
+        if counts.own_role == key and target == 1 then protected = role end
         ui.text(b .. role .. "CurrentValue", tostring(counts[key] or 0))
         if state.built then
             local n = math.min(missing.spots, missing[key] or 0)
             ui.text(b .. role .. "Need", tostring(n), n > 0 and ui.green or ui.dim)
-            if PartyAd.finder_manual_targets then
-                ui.text(b .. role .. "Value", tostring(n))
-            end
+            ui.text(b .. role .. "Value", tostring(PartyAd.finder_manual_targets and n or target))
         end
+    end
+    if state.protected ~= protected then
+        if state.protected then ButtonSetDisabledFlag(b .. state.protected .. "MinusButton", false) end
+        if protected then ButtonSetDisabledFlag(b .. protected .. "MinusButton", true) end
+        state.protected = protected
     end
     if not state.built then
         return
@@ -665,6 +650,128 @@ function W.RefreshRecruitCounts(missing, counts)
     ui.set_icon(b .. "Privacy", icon, icon == 370 and 64 or 32)
     ui.text(b .. "Progress", tostring(6 - missing.spots) .. "/6 in party")
     ui.text(b .. "GoalHead", PartyAd.saved.use_detected_roles_for_needs and "Target" or "Request")
+end
+
+-- Minimums are saved per purpose. Only enabled choices are advertised.
+local M = PartyAd.minimums
+local function paw_minimum_changed()
+    PartyAd.finder.settings_changed()
+    PartyAd.queue_recruit_note()
+    W.RefreshAll()
+end
+
+local rank_choices = { 1, 9, 16, 20, 25, 30, 32, 35, 40 }
+local function paw_minimum_menu(rank)
+    local menu = EA_Window_ContextMenu
+    if not menu or not menu.CreateContextMenu or not menu.AddMenuItem or not menu.Finalize then return end
+    local purpose = PartyAd.get_purpose_mode()
+    local current = M.get(purpose)
+    local field = rank and "cr" or "ward"
+    local enabled = rank and "show_cr" or "show_ward"
+    menu.CreateContextMenu(b .. (rank and "MinimumCRValue" or "MinimumWardValue"))
+    for i, choice in ipairs(rank and rank_choices or M.wards) do
+        local value = rank and choice or i
+        menu.AddMenuItem(ui.wide(rank and "CR" .. choice or choice), function()
+            if PartyAd.get_purpose_mode() ~= purpose then return end
+            local entry = M.get(purpose, true)
+            entry[field], entry[enabled] = value, true
+            paw_minimum_changed()
+        end, current[enabled] and current[field] == value or false, true)
+    end
+    menu.Finalize()
+end
+
+-- The Tome draws a complete ward by layering its fragments in display order.
+-- Skip empty fragments. This shows the requested ward, never the player's progress.
+local ward_icons = {
+    { 23830, 23831 },
+    { 23835, 23836, 23837 },
+    { 23843, 23842, 23841, 23840, 23844 },
+    { 23848, 23847, 23846, 23845, 23849 },
+    { 23853, 23852, 23851, 23850, 23854 },
+    { 23858, 23857, 23856, 23855, 23859 },
+    { 23863, 23862, 23861, 23860, 23864 },
+}
+local function paw_refresh_minimums(purpose)
+    local entry, rank = M.get(purpose)
+    local cr, ward = entry.show_cr == true, entry.show_ward == true
+    local icons = ward_icons[entry.ward]
+    if state.ward_icons ~= icons then
+        state.ward_icons = icons
+        for i = 1, 5 do
+            local slot, id = b .. "MinimumSigil" .. i, icons and icons[i]
+            ui.show(slot, id ~= nil)
+            if id then ui.set_icon(slot, id) end
+        end
+    end
+    ui.checkbox(b .. "MinimumCR", cr)
+    ui.checkbox(b .. "MinimumWard", ward)
+    ui.show(b .. "MinimumRankAccent", cr)
+    ui.show(b .. "MinimumWardAccent", ward)
+    ui.action(b .. "MinimumCRValue", tostring(rank), false, purpose, cr and ui.gold or ui.muted)
+    ui.action(b .. "MinimumWardValue", M.wards[entry.ward] or "Choose ward", false, purpose, ward and ui.gold or ui.muted)
+    ui.action(b .. "MinimumReset", "Reset", not PartyAd.saved.minimums[purpose] and "Using the suggested values.", purpose)
+    ui.show(b .. "MinimumMinus", rank > 1)
+    ui.show(b .. "MinimumPlus", rank < 40)
+end
+
+local function paw_build_minimums()
+    -- These are HUD slices, not numbered chat icons. Keep input on the controls.
+    local function art(key, x, y, w, h, slice, tw, th)
+        local image = ui.make(b, "Minimum" .. key, "ActionButtonGroup_Default_IconTemplate", x, y, w, h)
+        DynamicImageSetTexture(image, "EA_HUD_01", 0, 0)
+        DynamicImageSetTextureSlice(image, slice)
+        DynamicImageSetTextureDimensions(image, tw, th)
+    end
+    local function step(delta)
+        local entry, rank = M.get(PartyAd.get_purpose_mode(), true)
+        entry.cr = math.max(1, math.min(40, rank + delta))
+        entry.show_cr = true
+        paw_minimum_changed()
+    end
+    ui.label(b, "MinimumTitle", 29, 409, 200, "Minimums", ui.gold, ui.font, "leftcenter", 28)
+    ui.fill(b, "MinimumRankBg", 26, 440, 372, 48, 24, 28, 35)
+    ui.fill(b, "MinimumRankAccent", 26, 440, 3, 48, 194, 149, 74)
+    ui.check(b, "MinimumCR", 39, 453, 203, "Career rank", function()
+        local entry, rank = M.get(PartyAd.get_purpose_mode(), true)
+        entry.cr, entry.show_cr = rank, not entry.show_cr
+        paw_minimum_changed()
+    end, "Show the minimum career rank in Finder, your party note and LFG ad.")
+    ui.bind(ui.make(b, "MinimumMinus", "Button_DefaultMinus", 257, 455, 18, 18, true), function()
+        step(-1)
+    end, "Lower the minimum career rank.")
+    -- Centre digits on the 28x28 face of the 31x32 artwork, excluding the shadow.
+    art("RankCircle", 293, 445, 42, 42, "Rank-Circle", 31, 32)
+    local badge = ui.label(b, "MinimumCRValue", 293, 445, 38, "", ui.muted, ui.font, "center", 37)
+    WindowSetLayer(badge, Window.Layers.SECONDARY)
+    ui.bind(badge, function()
+        paw_minimum_menu(true)
+    end, "Choose a rank. Use + or - to adjust by one.", true)
+    ui.bind(ui.make(b, "MinimumPlus", "Button_DefaultPlus", 349, 455, 18, 18, true), function()
+        step(1)
+    end, "Raise the minimum career rank.")
+    ui.fill(b, "MinimumWardBg", 437, 440, 412, 48, 24, 28, 35)
+    ui.fill(b, "MinimumWardAccent", 437, 440, 3, 48, 78, 126, 174)
+    ui.check(b, "MinimumWard", 450, 453, 142, "Ward", function()
+        local key = PartyAd.get_purpose_mode()
+        if not M.get(key).ward then return paw_minimum_menu(false) end
+        local entry = M.get(key, true)
+        entry.show_ward = not entry.show_ward
+        paw_minimum_changed()
+    end, "Show the ward you want. Finder doesn't check a player's gear.")
+    ui.fill(b, "MinimumPicker", 599, 446, 237, 36, 14, 15, 19)
+    for i = 1, 5 do
+        ui.show(ui.image(b, "MinimumSigil" .. i, 605, 444, 40), false)
+    end
+    art("Arrow", 804, 459, 14, 10, "Down-Arrow-Buttonface-HIGHLIGHTED", 18, 13)
+    local picker = ui.label(b, "MinimumWardValue", 599, 446, 237, "", ui.muted, ui.font, "center", 36)
+    ui.bind(picker, function()
+        paw_minimum_menu(false)
+    end, "Choose a ward for this activity.", true)
+    ui.link(b, "MinimumReset", 756, 410, 93, "Reset", function()
+        PartyAd.saved.minimums[PartyAd.get_purpose_mode()] = nil
+        paw_minimum_changed()
+    end, "Turn both minimums off and restore this activity's suggestions.", ui.small)
 end
 
 -- A remembered purpose is only a draft. Typing one never starts recruiting.
@@ -693,6 +800,7 @@ function W.RefreshRecruit()
     end
     ui.member_count(b)
     local purpose = PartyAd.get_purpose_mode()
+    paw_refresh_minimums(purpose)
     local supported = false
     for _, activity in ipairs(PartyAd.finder.activities()) do
         if activity.key == purpose then
@@ -771,6 +879,7 @@ function W.BuildRecruit()
     ui.bind(b .. "Close", nil, ui.close_hint)
     ui.fill(b, "Vertical", 418, 108, 1, 286, 68, 73, 82)
     ui.make(b, "Divider", "HorizontalResizeImage_DefaultSeparatorMiddle", 21, 401, 836, 8)
+    paw_build_minimums()
     ui.label(b, "Progress", 207, 111, 156, "", ui.ink, ui.font, "rightcenter")
     ui.image(b, "Privacy", 370, 111, 25)
     local function privacy_hint()
@@ -778,9 +887,9 @@ function W.BuildRecruit()
     end
     ui.bind(b .. "Progress", nil, privacy_hint)
     ui.bind(b .. "Privacy", nil, privacy_hint)
-    ui.label(b, "RoleHead", 35, 146, 100, "Role", ui.muted, ui.small, "leftcenter")
-    ui.label(b, "GoalHead", 138, 146, 99, "Target", ui.muted, ui.small, "center")
-    ui.label(b, "NeedHead", 326, 146, 66, "Need", ui.muted, ui.small, "center")
+    ui.label(b, "RoleHead", 35, 146, 152, "Role", ui.muted, ui.small, "leftcenter")
+    ui.label(b, "GoalHead", 193, 146, 72, "Target", ui.muted, ui.small, "center")
+    ui.label(b, "NeedHead", 338, 146, 60, "Need", ui.muted, ui.small, "center")
     ui.bind(b .. "GoalHead", nil, function()
         return PartyAd.saved.use_detected_roles_for_needs
                 and "How many tanks, healers and DPS do you want? Count yourself too."
@@ -793,17 +902,58 @@ function W.BuildRecruit()
         ui.fill(b, role .. "Shade", 26, y, 372, 36, unpack(style.tint))
         ui.fill(b, role .. "Accent", 26, y, 3, 36, unpack(style.edge))
         ui.image(b, role .. "RoleIcon", 35, y + 6, 24, style.icon)
-        ui.label(b, role .. "Need", 328, y + 6, 63, "", ui.ink, ui.font, "center")
+        ui.label(b, role .. "Need", 338, y + 6, 60, "", ui.ink, ui.font, "center")
     end
-    local carry_tip = "A spot for someone you can carry. Any role can join."
-    ui.bind(b .. "CarryLabel", nil, carry_tip)
-    ui.bind(b .. "CarryRoleIcon", nil, carry_tip, false, b .. "CarryLabel")
+    -- Keep the switch beside the label. U+21C4 is the game's pair of opposing arrows.
+    local label = b .. "CarryLabel"
+    local arrow = ui.label(b, "CarryArrow", 125, 302, 25, wstring.char(0x21C4), ui.gold, ui.heading, "center")
+    WindowClearAnchors(arrow)
+    WindowAddAnchor(arrow, "topright", label, "topleft", 0, 2)
+    local function fit_label()
+        WindowSetDimensions(label, PartyAd.saved.use_anything and 89 or 59, 26)
+    end
+    fit_label()
+    local function set_spots(anything)
+        if PartyAd.saved.use_anything == anything then return end
+        local F = PartyAd.finder
+        F.set_anything(anything)
+        fit_label()
+        local manual = PartyAd.finder_manual_targets
+        if (manual and manual.carry_total or PartyAd.saved.desired_carries) > 0 then
+            F.settings_changed()
+            PartyAd.queue_recruit_note()
+        end
+        paw_refresh_assignments(true)
+        W.RefreshAll()
+    end
+    local function toggle_spots()
+        set_spots(not PartyAd.saved.use_anything)
+    end
+    function W.OnSpotMenu()
+        local menu = EA_Window_ContextMenu
+        if not menu or not menu.CreateContextMenu or not menu.AddMenuItem or not menu.Finalize then return end
+        W.ClearWidgetTip()
+        menu.CreateContextMenu(arrow)
+        menu.AddMenuItem(ui.wide("Carry"), function() set_spots(false) end, not PartyAd.saved.use_anything, true)
+        menu.AddMenuItem(ui.wide("Anything"), function() set_spots(true) end, PartyAd.saved.use_anything, true)
+        menu.Finalize()
+    end
+    local function spot_hint()
+        return PartyAd.saved.use_anything and "Any role can join. Click to offer a Carry instead."
+            or "Offer to carry someone. Click for Anything (any role)."
+    end
+    ui.bind(arrow, toggle_spots, function()
+        return spot_hint() .. "\nRight-click for both options."
+    end, true, label)
+    WindowRegisterCoreEventHandler(arrow, "OnRButtonUp", "PartyAdWindow.OnSpotMenu")
+    ui.bind(label, toggle_spots, spot_hint, true)
+    ui.bind(b .. "CarryRoleIcon", toggle_spots, spot_hint, false, label)
     ui.bind(b .. "CarryPlusButton", nil, function()
         local manual = PartyAd.finder_manual_targets
         local total = manual and (manual.tank + manual.healer + manual.dps + manual.carry) or PartyAd.target_count()
         local cap = PartyAd.saved.use_detected_roles_for_needs and 6 or math.max(0, 5 - GetNumGroupmates())
-        if total >= cap then return "Lower a role target to make room for a carry." end
-        return carry_tip
+        if total >= cap then return "Lower a role target to free up a spot." end
+        return PartyAd.saved.use_anything and "Add a spot for any role." or "Add a Carry spot."
     end)
     ui.label(b, "Visibility", 441, 53, 406, "", ui.ink, ui.font)
     ui.bind(b .. "Visibility", nil, function()
@@ -813,8 +963,8 @@ function W.BuildRecruit()
         end
         return (state.hint or "") .. "\nUse Advertise in LFG to post a public ad."
     end)
-    ui.label(b, "Feedback", 28, 547, 303, "", ui.muted, ui.small, "left", 46)
-    ui.button(b, "Session", 28, 547, 233, "Start recruiting", paw_recruit, function()
+    ui.label(b, "Feedback", 28, W.footer_y + 8, 303, "", ui.muted, ui.small, "left", 46)
+    ui.button(b, "Session", 28, W.footer_y + 8, 233, "Start recruiting", paw_recruit, function()
         if PartyAd.recruit_state or PartyAd.finder.status().mode == "leading" then
             return ui.stop_hint()
         end
@@ -824,14 +974,14 @@ function W.BuildRecruit()
         b,
         "Update",
         636,
-        414,
+        502,
         110,
         "Update",
         W.OnUpdateNote,
         "Update your open party's /partynote with the roles you need."
     )
-    ui.link(b, "Clear", 750, 414, 100, "Clear", W.OnClearNote, "Clear /partynote for your party.")
-    ui.link(b, "List", 342, 557, 195, "List in Finder", paw_list, function()
+    ui.link(b, "Clear", 750, 502, 100, "Clear", W.OnClearNote, "Clear /partynote for your party.")
+    ui.link(b, "List", 342, W.footer_y + 18, 195, "List in Finder", paw_list, function()
         local status = PartyAd.finder.status()
         if status.proposal then
             return status.proposal.supported and "Switch your Finder listing to the new activity."
@@ -842,7 +992,7 @@ function W.BuildRecruit()
         end
         return "Start recruiting and show your open roles in Finder."
     end)
-    ui.button(b, "CancelPurpose", 617, 547, 233, "Cancel", function()
+    ui.button(b, "CancelPurpose", 617, W.footer_y + 8, 233, "Cancel", function()
         PartyAd.finder.status().proposal = nil
         W.RefreshAll()
     end, "Cancel the activity change.")

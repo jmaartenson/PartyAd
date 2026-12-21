@@ -65,7 +65,7 @@ function PartyAd.refresh_window_runtime_state()
     end
 end
 
--- A visible window watches membership changes, not role edits or repeated group events.
+-- Automatic notes follow roster changes and explicit changes to the type of spot.
 local pa_note_roster
 local PA_NOTE_SETTLE_SECONDS = 0.5
 local PA_NOTE_REPLY_TIMEOUT_SECONDS = 5
@@ -119,6 +119,14 @@ end
 function PartyAd.reset_auto_partynote()
     PartyAd.cancel_auto_partynote()
     pa_note_roster = pa_auto_note_enabled() and PartyAd.get_party_roster_key() or nil
+end
+
+-- Let quick toggles settle, then verify the same roster and note ownership as on a join.
+function PartyAd.queue_recruit_note()
+    if not pa_auto_note_enabled() or not pa_can_update_note() then return end
+    PartyAd.cancel_auto_partynote()
+    PartyAd.pending_auto_partynote = { remaining = 3 }
+    pa_sync_note_clock(not pa_window_is_showing())
 end
 
 local function pa_check_note_roster()

@@ -17,7 +17,7 @@ for _, key in ipairs({ "UseDetectedNeeds", "UseSpecCheck", "ScanLfg", "AutoNote"
 end
 local settings = {
     "Setup",
-    "RecruitOnly",
+    "ToolsLine",
     "SoundLine",
     "SetupSoundTitle",
     "SetupSound",
@@ -30,13 +30,13 @@ local settings = {
     "SetupFinderToggleLabel",
 }
 local picker =
-    { "PlayerIcon", "Player", "Status", "Time", "RoleTitle", "RoleHint", "ActTitle", "Count", "SelectAll", "Divider2" }
+    { "PlayerIcon", "Player", "Status", "Time", "RoleTitle", "RoleHint", "ActTitle", "Count", "SelectAll", "Divider2", "FarmLine", "FarmTitle" }
 for _, key in ipairs({ "RoleH", "RoleT", "RoleD" }) do
     for _, suffix in ipairs({ "", "Label", "Live", "Star", "Tile" }) do
         picker[#picker + 1] = key .. suffix
     end
 end
-for i = 1, 9 do
+for i = 1, PartyAd.finder.activity_slots do
     for _, suffix in ipairs({ "Name", "Check", "Lineup", "Live" }) do
         picker[#picker + 1] = "Activity" .. i .. suffix
     end
@@ -232,11 +232,11 @@ end
 -- Create the shared settings controls once.
 function W.BuildSettings()
     LabelSetTextColor(b .. "OptionsLabel", ui.gold[1], ui.gold[2], ui.gold[3])
-    ui.make(f, "Setup", "Panel", 427, 99, 434, 433, true)
-    ui.label(f, "RecruitOnly", 32, 232, 368, "Stay active across tabs and Compact view", ui.gold, ui.small)
-    ui.make(f, "SoundLine", "HorizontalResizeImage_DefaultSeparatorMiddle", 24, 408, 377, 8)
-    ui.label(f, "SetupSoundTitle", 30, 433, 174, "Match sound", ui.gold, ui.heading, "left", 31)
-    ui.link(f, "SetupSound", 184, 431, 117, "", function()
+    ui.make(f, "Setup", "Panel", 427, 99, 434, 510, true)
+    ui.make(f, "ToolsLine", "HorizontalResizeImage_DefaultSeparatorMiddle", 24, 276, 377, 8)
+    ui.make(f, "SoundLine", "HorizontalResizeImage_DefaultSeparatorMiddle", 24, 485, 377, 8)
+    ui.label(f, "SetupSoundTitle", 30, 509, 174, "Match sound", ui.gold, ui.heading, "left", 31)
+    ui.link(f, "SetupSound", 184, 507, 117, "", function()
         local draft = W.settings_draft
         draft.sound = PartyAd.finder.match_sounds[draft.sound].next
         W.DrawSettings()
@@ -248,14 +248,14 @@ function W.BuildSettings()
         end
     end
     local help = "Play the selected sound."
-    local bell = ui.image(f, "SetupBell", 311, 430, 28, 14796)
+    local bell = ui.image(f, "SetupBell", 311, 506, 28, 14796)
     ui.bind(bell, test, help)
-    ui.link(f, "SetupSoundTest", 340, 431, 58, "Test", test, help)
+    ui.link(f, "SetupSoundTest", 340, 507, 58, "Test", test, help)
     ui.label(
         f,
         "SoundHint",
         32,
-        478,
+        553,
         370,
         "Plays once per player or group leader\nfor each matching activity.",
         ui.muted,
@@ -263,12 +263,12 @@ function W.BuildSettings()
         "left",
         48
     )
-    ui.label(f, "SetupNotice", 29, 557, 378, "", ui.muted, ui.small, "leftcenter")
+    ui.label(f, "SetupNotice", 29, W.footer_y + 18, 378, "", ui.muted, ui.small, "leftcenter")
     ui.label(a, "Heading", 12, 5, 406, "Listing duration", ui.gold, ui.heading, "left", 31)
     ui.bind(a .. "Heading", nil, "How long you stay listed when looking for a group or recruiting players.")
-    ui.label(a, "Info", 12, 40, 413, "Your listing ends when the timer runs out.", ui.ink)
+    ui.label(a, "Info", 12, 46, 413, "Your listing ends when the timer runs out.", ui.ink)
     for i, value in ipairs(durations) do
-        local x, y = 12 + ((i - 1) % 4) * 103, 70 + math.floor((i - 1) / 4) * 35
+        local x, y = 12 + ((i - 1) % 4) * 103, 87 + math.floor((i - 1) / 4) * 41
         local minutes = value
         ui.fill(a, "Selected" .. i, x, y, 100, 32, 46, 57, 72)
         ui.link(a, "Duration" .. i, x, y + 5, 100, W.DurationLabel(value), function()
@@ -280,36 +280,36 @@ function W.BuildSettings()
         W.settings_draft.minutes = math.min(240, math.max(5, W.settings_draft.minutes + delta))
         W.DrawSettings()
     end
-    ui.link(a, "Less", 10, 188, 100, "-5 min", function()
+    ui.link(a, "Less", 10, 226, 100, "-5 min", function()
         step(-5)
     end, "Shorten the selected duration by 5 minutes.")
-    ui.label(a, "Minutes", 112, 185, 211, "", ui.gold, ui.heading, "center", 31)
-    ui.link(a, "More", 318, 188, 100, "+5 min", function()
+    ui.label(a, "Minutes", 112, 223, 211, "", ui.gold, ui.heading, "center", 31)
+    ui.link(a, "More", 318, 226, 100, "+5 min", function()
         step(5)
     end, "Extend the selected duration by 5 minutes.")
-    ui.make(a, "Separator", "HorizontalResizeImage_DefaultSeparatorMiddle", 10, 219, 415, 8)
+    ui.make(a, "Separator", "HorizontalResizeImage_DefaultSeparatorMiddle", 10, 265, 415, 8)
     local function toggle(field)
         return function()
             W.settings_draft[field] = not W.settings_draft[field]
             W.DrawSettings()
         end
     end
-    ui.label(a, "Future", 15, 232, 390, "Applies to new solo and group listings.", ui.muted, ui.small)
+    ui.label(a, "Future", 15, 282, 390, "Applies to new solo and group listings.", ui.muted, ui.small)
     ui.check(
         a,
         "Reset",
         15,
-        231,
+        281,
         389,
         "Restart my current timer with this duration",
         toggle("reset"),
         "Restart your current timer with the duration above when you save."
     )
-    ui.link(a, "Chat", 6, 276, 188, "", function()
+    ui.link(a, "Chat", 6, 343, 188, "", function()
         W.settings_draft.chat = ({ all = "basic", basic = "off", off = "all" })[W.settings_draft.chat]
         W.DrawSettings()
     end, "Choose which recruiting and Finder notifications you see in chat.")
-    ui.link(a, "Reminder", 200, 276, 223, "", function()
+    ui.link(a, "Reminder", 200, 343, 223, "", function()
         W.settings_draft.reminder = ({ [0] = 15, [15] = 30, [30] = 60, [60] = 0 })[W.settings_draft.reminder]
         W.DrawSettings()
     end, "Choose how often to see your time left in chat, or turn reminders off.")
@@ -317,7 +317,7 @@ function W.BuildSettings()
         a,
         "Notify",
         15,
-        322,
+        397,
         394,
         "Notify me when I can form a full group",
         toggle("alerts"),
@@ -327,7 +327,7 @@ function W.BuildSettings()
         a,
         "HideNotices",
         15,
-        363,
+        445,
         394,
         "Hide custom channel notices",
         toggle("hide_notices"),

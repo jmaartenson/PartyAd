@@ -194,8 +194,14 @@ function F.local_role()
     end
     return P.letter[role]
 end
+-- This label is for local assignments only. Other leaders choose their own wording.
+function F.set_anything(enabled)
+    PartyAd.saved.use_anything = enabled == true
+    F.role_names.C = PartyAd.saved.use_anything and "Anything" or "Carry"
+end
 function F.defaults()
     local s = PartyAd.saved
+    F.set_anything(s.use_anything)
     if not F.match_sounds[s.finder_match_sound] then
         s.finder_match_sound = "tip"
     end
@@ -651,6 +657,7 @@ local function pa_begin(mode, key)
     session = {
         id = session and session.id or P.next_id(),
         rev = session and session.rev or 0,
+        sent_format = session and session.sent_format or 0,
         due = now,
         finish = finish,
         reminder = session and session.reminder or now + 60 * PartyAd.saved.finder_reminder,
@@ -698,7 +705,7 @@ function F.list_group(replace)
     end
     local key = PartyAd.get_purpose_mode()
     if not P.supported(key) then
-        return false, "Choose a dungeon or Beastlord."
+        return false, "Choose a Finder activity."
     end
     if not F.can_lead() then
         return false, "Only a solo player or party leader can list a group."
@@ -836,7 +843,10 @@ function F.on_offer(row, old)
             and (not next_match or now >= next_match)
         then
             next_match = now + 60
-            local match = row.match == "C" and " has a carry spot." or " needs your role."
+            local match = " needs your role."
+            if row.match == "C" then
+                match = row.needs.anything and " has a spot for any role." or " has a carry spot."
+            end
             pa_notice(PartyAd.find_purpose_preset(row.activity).text .. match .. " Open Finder.")
         end
     elseif
@@ -905,23 +915,22 @@ local function pa_dispatch(now, renew)
         view.size, view.full = 6 - needs.spots, needs.spots == 0
         view.paused = not view.full and needs.total == 0
         session.needs = needs
-        -- Clients through 0.3.1 ignore carry offers. Retire the last readable
-        -- listing before switching, using the existing paced withdrawal queue.
-        if needs.carry and session.rev > 0 and not session.sent_carry then
-            pa_withdraw()
-            session.id, session.rev, session.due = P.next_id(), 0, now + 1
-            session.awaiting, session.echo_due, session.last_offer, session.renew = nil, nil, nil, nil
-            view.own, view.pending, view.confirmed = nil, true, false
-            F.changed()
-            return
-        end
     elseif not F.solo() then
         pa_finish("You joined a group.", true)
         return
     end
-    local prefix = P.offer(view.mode, view.activity, view.size, session.needs)
+    local prefix, format = P.offer(view.mode, view.activity, view.size, session.needs)
     if not prefix or session.rev >= 9998 then
         pa_finish("Check your listing.", true)
+        return
+    end
+    -- Retire the last readable listing before moving to a newer format.
+    if session.rev > 0 and format > session.sent_format then
+        pa_withdraw()
+        session.id, session.rev, session.due = P.next_id(), 0, now + 1
+        session.awaiting, session.echo_due, session.last_offer, session.renew = nil, nil, nil, nil
+        view.own, view.pending, view.confirmed = nil, true, false
+        F.changed()
         return
     end
     local changed = prefix ~= session.last_offer
@@ -950,7 +959,7 @@ local function pa_dispatch(now, renew)
         return
     end
     session.rev, session.awaiting, session.echo_due = session.rev + 1, body, now + 8
-    session.sent_carry = view.mode == "leading" and session.needs.carry ~= nil
+    session.sent_format = format
     session.last_offer, session.renew, session.blocked = prefix, nil, nil
     session.retry = nil
     if changed then

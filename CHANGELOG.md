@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.3] - 2026-12-21
+
+- Added Mayhem Farm and Ruin Farm to Finder.
+- Click the arrows beside **Carry** to switch to **Anything** when any role will do.
+- Added optional CR and ward minimums for each group purpose.
+- Party setup now keeps one spot for your own role.
+- Shortened player tooltips. Finder shows RR if AutoBand has it.
+
+Players need 0.3.3 to see Finder listings that include the new farms, **Anything** spots or minimums.
+
 ## [0.3.2] - 2026-12-20
 
 - Added Carry spots for players who can join regardless of role.

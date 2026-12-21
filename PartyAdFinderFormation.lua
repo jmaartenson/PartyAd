@@ -89,7 +89,8 @@ function F.review(activity, force)
     local s = PartyAd.saved
     local target = { T = s.desired_tanks, H = s.desired_healers, D = s.desired_dps, C = s.desired_carries or 0 }
     local manual = not s.use_detected_roles_for_needs
-    local stamp = target.T .. target.H .. target.D .. target.C .. (manual and "m" or "d") .. s.finder_roles
+    local stamp = target.T .. target.H .. target.D .. target.C .. (s.use_anything and "A" or "C")
+        .. (manual and "m" or "d") .. s.finder_roles
     local prior = cache[activity]
     if not force and prior and prior.version == D.version and prior.stamp == stamp then
         return prior
@@ -180,6 +181,7 @@ function F.review(activity, force)
     end
     result.missing = { tank = chosen.T - best.T, healer = chosen.H - best.H, dps = chosen.D - best.D }
     result.missing.carry = chosen.C - best.C
+    result.missing.anything = s.use_anything
     result.ready = best.T + best.H + best.D + best.C == 6
     if not result.ready then
         result.reason = "Need " .. PartyAd.format_need_text(result.missing) .. "."

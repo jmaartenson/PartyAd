@@ -254,7 +254,7 @@ local function paw_add_lfg_tooltip_line(lines, line)
     lines[#lines + 1] = text
 end
 
-local function paw_get_lfg_entry_tooltip_text(entry)
+local function paw_get_lfg_entry_tooltip_text(entry, limit)
     if type(entry) ~= "table" then
         return ""
     end
@@ -263,6 +263,9 @@ local function paw_get_lfg_entry_tooltip_text(entry)
     if type(entry.line_history) == "table" then
         for i = 1, #entry.line_history do
             paw_add_lfg_tooltip_line(lines, entry.line_history[i])
+            if limit and #lines >= limit then
+                break
+            end
         end
     end
 
@@ -486,7 +489,6 @@ function PartyAdWindow.Initialize()
         { "TankLabel", L"Tank" },
         { "HealerLabel", L"Healer" },
         { "DpsLabel", L"DPS" },
-        { "CarryLabel", L"Carry" },
         { "PurposePresetLabel", L"Purpose" },
         { "OptionsLabel", L"Recruiting" },
         { "UseSpecCheckLabel", L"Alt-spec check" },
@@ -584,12 +586,7 @@ function PartyAdWindow.RefreshTargets()
     if PartyAdWindow.ui and PartyAd.saved.use_detected_roles_for_needs then targets_label = "Party setup" end
     LabelSetText(PartyAdWindow.name .. "TargetsLabel", paw_to_wstring(targets_label))
     if PartyAdWindow.ui then
-        if not PartyAd.finder_manual_targets then
-            PartyAdWindow.ui.text(PartyAdWindow.name .. "TankValue", tostring(PartyAd.saved.desired_tanks or 0))
-            PartyAdWindow.ui.text(PartyAdWindow.name .. "HealerValue", tostring(PartyAd.saved.desired_healers or 0))
-            PartyAdWindow.ui.text(PartyAdWindow.name .. "DpsValue", tostring(PartyAd.saved.desired_dps or 0))
-            PartyAdWindow.ui.text(PartyAdWindow.name .. "CarryValue", tostring(PartyAd.saved.desired_carries or 0))
-        end
+        PartyAdWindow.ui.text(PartyAdWindow.name .. "CarryLabel", PartyAdWindow.ui.roles.C, PartyAdWindow.ui.gold)
         return
     end
     LabelSetText(PartyAdWindow.name .. "TankValue", paw_to_wstring(PartyAd.saved.desired_tanks or 0))

@@ -402,6 +402,7 @@ local function pa_details(row, candidate)
         local detail = candidate.detail or ""
         row.rr = tonumber(detail:match("RR(%d+)"))
         row.icon = row.icon or tonumber(detail:match("<icon(%d+)>"))
+        row.career = row.career or P.career_by_icon[row.icon]
         row.level = row.level or tonumber(detail:match("CR(%d+)"))
     end
 end

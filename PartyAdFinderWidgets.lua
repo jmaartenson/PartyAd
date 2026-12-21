@@ -1,7 +1,8 @@
 -- Reusable native controls for PartyAd. Allocate once on first use and
 -- cache presentation state so unchanged rows do not write to the client.
 local W = PartyAdWindow
-W.default_width, W.default_height = 878, 668
+W.default_width, W.default_height = 878, 756
+W.footer_y = W.default_height - 129
 local ui = {
     gold = { 249, 200, 112 },
     ink = { 238, 239, 243 },
@@ -103,18 +104,23 @@ function ui.needs(needs, openings)
     end
     local carry = needs.carry or 0
     if carry > 0 then
-        local label = openings and (carry == 1 and "Carry" or carry .. " Carry")
-            or carry .. (carry == 1 and " carry spot" or " carry spots") .. " (any role)"
+        local label = needs.anything and "Anything" or "Carry"
+        if openings then
+            if carry > 1 then label = carry .. " " .. label end
+        else
+            label = PartyAd.format_spots(carry, needs.anything) .. (needs.anything and "" or " (any role)")
+        end
         items[#items + 1] = label
         total = total + carry
     end
     if openings and total > openings then
-        if carry > 0 then return openings == 1 and "Carry" or openings .. " spots" end
+        if carry > 0 then return openings == 1 and items[#items] or openings .. " spots" end
         if openings == 1 then
             return #items == 3 and "Any role" or table.concat(items, " / ")
         end
         return openings .. " spots"
     end
+    if openings and carry > 0 and #items == 4 then return table.concat(items, " ") end
     return table.concat(items, openings and "  " or ", ")
 end
 
@@ -155,7 +161,7 @@ function ui.personal(group)
     end
 end
 
-function ui.row_info(row)
+function ui.row_info(row, discovered)
     if not row then
         return ""
     end
@@ -166,32 +172,43 @@ function ui.row_info(row)
     if row.level then
         details[#details + 1] = "CR " .. row.level
     end
-    if row.rr then
-        details[#details + 1] = "RR " .. row.rr
+    local rr = row.rr or (row.source ~= "LFG" and PartyAd.get_autoband_rr(row.name))
+    if rr then
+        details[#details + 1] = "RR " .. rr
     end
     local text = table.concat(details, "  /  ")
-    if row.roles then
+    -- Keep inferred roles distinct from the player's Finder choices.
+    if row.source == "LFG" and ui.roles[row.role] then
+        local role = ui.roles[row.role] .. " (from chat)"
+        text = #details == 1 and role or text .. "\n" .. role
+    elseif row.roles then
         text = text .. "\n" .. ui.role_hint(row.roles, row.mine)
     end
     if row.selected then
-        text = text .. "\nLooking for " .. ui.activities(row)
+        local label = discovered and not row.mine and "Finder: " or "Looking for "
+        text = text .. "\n" .. label .. ui.activities(row)
     end
     if row.mine then
         return text .. "\nYour listing  /  " .. W.TimeLabel(PartyAd.finder.status()) .. " left"
     end
-    if row.source then
-        text = text .. "\n" .. row.source
-    end
-    local age = ui.age(row)
-    if age ~= "" then
-        text = text .. "  /  Updated " .. age .. " ago"
-    end
-    if row.stale then
-        text = text .. "\nThis listing may have expired. Wait for the next update."
+    if not discovered then
+        if row.source then
+            text = text .. "\n" .. row.source
+        end
+        local age = ui.age(row)
+        if age ~= "" then
+            text = text .. "  /  Updated " .. age .. " ago"
+        end
+        if row.stale then
+            text = text .. "\nThis listing may have expired. Wait for the next update."
+        end
     end
     if row.candidate then
-        local lines = W.CandidateHistory(row.candidate)
+        local lines = W.CandidateHistory(row.candidate, discovered and 1 or nil)
         if lines ~= "" then
+            if text == row.name then
+                return lines
+            end
             text = text .. "\n" .. lines
         end
     end
@@ -643,7 +660,7 @@ end
 
 function ui.header(parent, width)
     if parent == ui.finder then
-        ui.make(parent, "Body", "Panel", 0, 0, width, 612)
+        ui.make(parent, "Body", "Panel", 0, 0, width, W.default_height - 56)
         WindowClearAnchors(parent .. "Body")
         WindowAddAnchor(parent .. "Body", "topleft", parent, "topleft", 0, 56)
     end
@@ -677,7 +694,7 @@ function ui.header(parent, width)
     ui.build_tools(parent)
     ui.fill(parent, "Band", 11, 37, width - 22, 53, 31, 35, 43)
     ui.fill(parent, "BandLine", 11, 90, width - 22, 1, 84, 89, 101)
-    ui.fill(parent, "Footer", 11, 539, width - 22, 55, 26, 29, 35)
+    ui.fill(parent, "Footer", 11, W.footer_y, width - 22, 55, 26, 29, 35)
     local horn = ui.image(parent, "Horn", 68, 2, 34, "PartyAd_Horn")
     WindowSetLayer(horn, Window.Layers.SECONDARY)
     -- Showing a restored title bar raises its entire hierarchy. Keep actions

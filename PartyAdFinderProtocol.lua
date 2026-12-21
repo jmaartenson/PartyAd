@@ -19,7 +19,10 @@ local activities = {
     { "HV", "dng_hunters_vale" },
     { "BS", "dng_bastion_stair" },
     { "LV", "dng_lost_vale" },
+    { "MH", "pq_mayhem" },
+    { "RU", "pq_ruin" },
 }
+F.activity_slots = 11
 local careers = {
     IB = { "IRON_BREAKER", "Ironbreaker" },
     KOT = { "KNIGHT", "Knight of the Blazing Sun" },
@@ -51,6 +54,7 @@ local code_by_line, by_code, by_key, catalog = {}, {}, {}, {}
 local realm, initialized
 P.role = { T = "tank", H = "healer", D = "dps", C = "carry" }
 P.letter = { tank = "T", healer = "H", dps = "D", carry = "C" }
+P.career_by_icon = {}
 P.max_bytes = 64
 
 -- Build once the realm and career table exist. Login can precede player data.
@@ -67,10 +71,14 @@ function P.prepare()
     code_by_line, by_code, by_key, catalog = {}, {}, {}, {}
     for code, career in pairs(careers) do
         local line = lines[career[1]]
+        local icon = line and PartyAd.career_icon_id(line)
+        if icon then
+            P.career_by_icon[icon] = career[2]
+        end
         if line and (side == PartyAd.REALM_ORDER) == (order:find(" " .. code .. " ", 1, true) ~= nil) then
             code_by_line[line] = code
             career.line = line
-            career.icon = PartyAd.career_icon_id(line)
+            career.icon = icon
         end
     end
     for _, pair in ipairs(activities) do
@@ -108,7 +116,15 @@ function P.selection(selected)
             list[#list + 1] = by_key[item.key]
         end
     end
-    return table.concat(list, ",")
+    local codes = table.concat(list, ",")
+    -- Reserve 34 bytes for the longest career, roles, ID, revision and TTL.
+    -- Use the shorter exclusion list only when the ordinary form won't fit.
+    if #codes <= P.max_bytes - 34 then return codes end
+    local omitted = {}
+    for _, item in ipairs(catalog) do
+        if not selected[item.key] then omitted[#omitted + 1] = by_key[item.key] end
+    end
+    return #omitted == 0 and "ALL" or "ALL/" .. table.concat(omitted, ",")
 end
 function P.identity()
     local player = GameData and GameData.Player
@@ -178,12 +194,18 @@ function P.decode(body)
             return
         end
         row.roles, row.selected = fields[4], {}
-        for token in fields[5]:gmatch("[A-Z]+") do
+        local choices = fields[5]
+        local exclude = choices == "ALL" or choices:sub(1, 4) == "ALL/"
+        if exclude then
+            for _, item in ipairs(catalog) do row.selected[item.key] = true end
+            choices = choices:sub(5)
+        end
+        for token in choices:gmatch("[A-Z]+") do
             local key = by_code[token]
             if not key then
                 return
             end
-            row.selected[key] = true
+            row.selected[key] = not exclude or nil
         end
         if P.selection(row.selected) ~= fields[5] then
             return
@@ -197,18 +219,31 @@ function P.decode(body)
         end
         local free = 6 - row.size
         t, h, d = tonumber(t), tonumber(h), tonumber(d)
-        -- Only group offers can include a carry count. Zero keeps a filled
-        -- carry run identifiable until someone leaves.
+        local cr, ward
+        if c:find("/", 1, true) then
+            local tail, rank, ward_code = c:match("^([^/]*)/(%d+)/(%d)$")
+            if not tail then return end
+            cr, ward = pa_decimal(rank, 40), tonumber(ward_code)
+            if (not cr and rank ~= "0") or (ward > 0 and not PartyAd.minimums.wards[ward]) then return end
+            if ward == 0 then ward = nil end
+            if not cr and not ward then return end
+            c = tail
+        end
+        -- Both kinds of unrestricted spot use the same allocation rules.
+        -- A zero count preserves the leader's choice while the spot is filled.
+        local anything
         if c ~= "" then
-            c = tonumber(c:match("^([0-5])C$"))
+            local amount, mode = c:match("^([0-5])([CA])$")
+            c = tonumber(amount)
             if not c or c > free then return end
+            anything = mode == "A"
         else
             c = nil
         end
         if math.max(t, h, d) > free then
             return
         end
-        row.needs = { tank = t, healer = h, dps = d, carry = c }
+        row.needs = { tank = t, healer = h, dps = d, carry = c, anything = anything, min_cr = cr, ward = ward }
         row.openings = math.min(free, t + h + d + (c or 0))
     end
     return row
@@ -256,6 +291,10 @@ function P.renew(row, body, now)
     end
     return true
 end
+-- The second return value orders the formats older clients can read.
+local function pa_farm(key)
+    return key == "pq_mayhem" or key == "pq_ruin"
+end
 function P.offer(kind, activity, size, needs)
     local identity = P.identity()
     if not identity then
@@ -267,12 +306,15 @@ function P.offer(kind, activity, size, needs)
         if not P.roles(saved.finder_roles) or codes == "" then
             return
         end
-        return "PA1 LFG " .. identity .. " " .. saved.finder_roles .. " " .. codes
+        local farms = saved.finder_activities.pq_mayhem or saved.finder_activities.pq_ruin
+        return "PA1 LFG " .. identity .. " " .. saved.finder_roles .. " " .. codes, farms and 2 or 0
     end
     if not by_key[activity] or not size or not needs then
         return
     end
     local free = 6 - size
+    local minimum = needs.min_cr or needs.ward
+    local format = (minimum or needs.anything or pa_farm(activity)) and 2 or needs.carry and 1 or 0
     return "PA1 LFM "
         .. identity
         .. " "
@@ -286,5 +328,6 @@ function P.offer(kind, activity, size, needs)
         .. "H"
         .. math.min(free, needs.dps)
         .. "D"
-        .. (needs.carry and math.min(free, needs.carry) .. "C" or "")
+        .. (needs.carry and math.min(free, needs.carry) .. (needs.anything and "A" or "C") or "")
+        .. (minimum and "/" .. (needs.min_cr or 0) .. "/" .. (needs.ward or 0) or ""), format
 end
