@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.5] - 2026-12-22
+
+- Added LFG ads to **Find a group** and **Compact view**.
+- Added experience per activity for players and group leaders.
+
 ## [0.3.4] - 2026-12-22
 
 - Right-click the PartyAd icon to turn Finder on or off. Changes show up in chat.

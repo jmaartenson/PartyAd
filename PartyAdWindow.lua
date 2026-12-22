@@ -530,7 +530,7 @@ function PartyAdWindow.Initialize()
         { "PreviewLabel", L"Party note" },
         { "AutoNoteLabel", L"Auto-update note" },
         { "PreviewNoteStatusLabel", L"" },
-        { "AdvertisePreviewLabel", L"Public LFG advertisement preview" },
+        { "AdvertisePreviewLabel", L"LFG preview" },
     }
     for i = 1, #label_texts do
         local entry = label_texts[i]
@@ -1240,6 +1240,7 @@ function PartyAdWindow.StartPartynoteGrace()
 end
 
 function PartyAdWindow.OnUpdateNote()
+    if PartyAd.note_action_reason() then return end
     PartyAdWindow.SavePurposeFromUi()
     PartyAd.apply_partynote()
     PartyAdWindow.StartPartynoteGrace()
@@ -1257,6 +1258,7 @@ function PartyAdWindow.OnAdvertise()
 end
 
 function PartyAdWindow.OnClearNote()
+    if PartyAd.note_action_reason() then return end
     PartyAdWindow.SavePurposeFromUi()
     PartyAd.clear_partynote(true)
     PartyAdWindow.RefreshAll()

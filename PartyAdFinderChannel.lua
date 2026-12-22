@@ -78,6 +78,7 @@ local function pa_scan()
         return
     end
     local number, filter, free
+    local has_lfg = false
     for id, info in pairs(list) do
         local n = type(info) == "table" and info.number
         if type(n) ~= "number" or n < 1 or n > 9 or filters["CHANNEL_" .. n] ~= id then
@@ -88,7 +89,10 @@ local function pa_scan()
         if name == "" or (not name and type(info.name) ~= "wstring") then
             return
         end
-        if name and string.lower(name) == KEY then
+        local key = name and string.lower(name)
+        if key == "lfg" then
+            has_lfg = true
+        elseif key == KEY then
             if number or n < 3 then
                 return
             end
@@ -104,6 +108,12 @@ local function pa_scan()
         if not list[id] and not free then
             free = n
         end
+    end
+    -- Reuse the membership check for the button. Public posts resolve the
+    -- actual LFG slot by name at click time, independently of Finder.
+    if current.has_lfg ~= has_lfg then
+        current.has_lfg = has_lfg
+        if current.connected and PartyAd.finder and PartyAd.finder.changed then PartyAd.finder.changed() end
     end
     return number, filter, free or false, list
 end

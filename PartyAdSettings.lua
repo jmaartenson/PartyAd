@@ -19,6 +19,9 @@ local settings = {
     "Setup",
     "ToolsLine",
     "SoundLine",
+    "SetupDivider",
+    "SoundBand",
+    "SoundSplit",
     "SetupSoundTitle",
     "SetupSound",
     "SetupBell",
@@ -30,7 +33,10 @@ local settings = {
     "SetupFinderToggleLabel",
 }
 local picker =
-    { "PlayerIcon", "Player", "Status", "Time", "RoleTitle", "RoleHint", "ActTitle", "Count", "SelectAll", "Divider2", "FarmLine", "FarmTitle" }
+    { "PlayerIcon", "Status", "Time", "RoleTitle", "ActTitle", "Count", "SelectAll", "FarmLine", "FarmTitle", "Divider" }
+for _, key in ipairs({ "AdPanel", "AdAccent", "AdTitle", "AdHint", "AdPreview", "Advertise", "Experience" }) do
+    picker[#picker + 1] = key
+end
 for _, key in ipairs({ "RoleH", "RoleT", "RoleD" }) do
     for _, suffix in ipairs({ "", "Label", "Live", "Star", "Tile" }) do
         picker[#picker + 1] = key .. suffix
@@ -236,10 +242,16 @@ end
 function W.BuildSettings()
     LabelSetTextColor(b .. "OptionsLabel", ui.gold[1], ui.gold[2], ui.gold[3])
     ui.make(f, "Setup", "Panel", 427, 99, 434, 510, true)
-    ui.make(f, "ToolsLine", "HorizontalResizeImage_DefaultSeparatorMiddle", 24, 276, 377, 8)
-    ui.make(f, "SoundLine", "HorizontalResizeImage_DefaultSeparatorMiddle", 24, 485, 377, 8)
-    ui.label(f, "SetupSoundTitle", 30, 509, 174, "Match sound", ui.gold, ui.heading, "left", 31)
-    ui.link(f, "SetupSound", 184, 507, 117, "", function()
+    ui.fill(f, "SetupDivider", 418, 103, 1, 319, 69, 76, 86)
+    ui.make(f, "ToolsLine", "HorizontalResizeImage_DefaultSeparatorMiddle", 24, 253, 377, 8)
+    ui.make(f, "SoundLine", "HorizontalResizeImage_DefaultSeparatorMiddle", 21, 432, 836, 8)
+    ui.fill(f, "SoundBand", 26, 488, 372, 39, 27, 30, 36)
+    ui.fill(f, "SoundSplit", 212, 496, 1, 23, 69, 76, 86)
+    ui.label(a, "AlertsTitle", 12, 355, 310, "Notifications", ui.gold, ui.heading, "left", 31)
+    ui.fill(a, "ChatBand", 10, 389, 412, 39, 27, 30, 36)
+    ui.fill(a, "ChatSplit", 197, 397, 1, 23, 69, 76, 86)
+    ui.label(f, "SetupSoundTitle", 30, 454, 265, "Match sound", ui.gold, ui.heading, "left", 31)
+    ui.link(f, "SetupSound", 36, 495, 165, "", function()
         local draft = W.settings_draft
         draft.sound = PartyAd.finder.match_sounds[draft.sound].next
         W.DrawSettings()
@@ -251,14 +263,14 @@ function W.BuildSettings()
         end
     end
     local help = "Play the selected sound."
-    local bell = ui.image(f, "SetupBell", 311, 506, 28, 14796)
+    local bell = ui.image(f, "SetupBell", 236, 494, 28, 14796)
     ui.bind(bell, test, help)
-    ui.link(f, "SetupSoundTest", 340, 507, 58, "Test", test, help)
+    ui.link(f, "SetupSoundTest", 267, 495, 93, "Test", test, help)
     ui.label(
         f,
         "SoundHint",
         32,
-        553,
+        546,
         370,
         "Plays once per player or group leader\nfor each matching activity.",
         ui.muted,
@@ -308,11 +320,11 @@ function W.BuildSettings()
         toggle("reset"),
         "Restart your current timer with the duration above when you save."
     )
-    ui.link(a, "Chat", 6, 343, 188, "", function()
+    ui.link(a, "Chat", 6, 396, 188, "", function()
         W.settings_draft.chat = ({ all = "basic", basic = "off", off = "all" })[W.settings_draft.chat]
         W.DrawSettings()
     end, "Choose which recruiting and Finder notifications you see in chat.")
-    ui.link(a, "Reminder", 200, 343, 223, "", function()
+    ui.link(a, "Reminder", 200, 396, 223, "", function()
         W.settings_draft.reminder = ({ [0] = 15, [15] = 30, [30] = 60, [60] = 0 })[W.settings_draft.reminder]
         W.DrawSettings()
     end, "Choose how often to see your time left in chat, or turn reminders off.")
@@ -320,7 +332,7 @@ function W.BuildSettings()
         a,
         "Notify",
         15,
-        397,
+        441,
         394,
         "Notify me when I can form a full group",
         toggle("alerts"),
@@ -330,7 +342,7 @@ function W.BuildSettings()
         a,
         "HideNotices",
         15,
-        445,
+        480,
         394,
         "Hide custom channel notices",
         toggle("hide_notices"),

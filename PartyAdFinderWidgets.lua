@@ -201,9 +201,11 @@ function ui.row_info(row, discovered, group)
             or "Needs " .. ui.needs(row.needs)
         ui.tip_line(lines, ui.activity(row.activity) .. "  /  " .. need, row.size == 6 and ui.muted or ui.ink)
         ui.tip_line(lines, PartyAd.minimums.text(row.needs), ui.blue)
+        if row.needs.experience then ui.tip_line(lines, PartyAd.experience.wanted[row.needs.experience], ui.gold) end
     elseif row.selected then
         local label = discovered and not row.mine and "Finder: " or "Looking for "
-        ui.tip_line(lines, label .. ui.activities(row), ui.ink)
+        local runs = row.experience and PartyAd.experience.activities(row.selected, row.experience) or ui.activities(row)
+        ui.tip_line(lines, label .. runs, ui.ink)
     end
     if row.mine then
         ui.tip_line(lines, "Your listing  /  " .. W.TimeLabel(PartyAd.finder.status()) .. " left", ui.muted)
@@ -441,6 +443,15 @@ function ui.fill(parent, key, x, y, w, h, r, g, b)
     return name
 end
 
+-- Keep the public preview separate from the Finder actions in the footer.
+function ui.ad_panel(parent)
+    local height = parent == W.name and 66 or 88
+    local y = W.footer_y - height - (parent == W.name and 8 or 12)
+    ui.fill(parent, "AdPanel", 11, y, W.default_width - 22, height, 24, 28, 35)
+    ui.fill(parent, "AdAccent", 11, y, 3, height, 78, 126, 174)
+    return y
+end
+
 function ui.label(parent, key, x, y, w, text, color, font, align, h)
     local name = ui.make(parent, key, "Label_DefaultText", x, y, w, h or 26)
     LabelSetWordWrap(name, h ~= nil and h > 32)
@@ -626,10 +637,10 @@ local function paw_pause()
 end
 function ui.build_tools(parent)
     local mini = parent == ui.mini
-    local x, y = mini and 65 or 641, mini and 72 or 0
-    local status = ui.label(parent, "RecruitStatus", x, y, mini and 286 or 148, "", ui.muted, ui.small, "leftcenter")
+    local x, y = mini and 24 or 641, mini and 72 or 0
+    local status = ui.label(parent, "RecruitStatus", x, y, mini and 163 or 148, "", ui.muted, ui.small, "leftcenter")
     local action =
-        ui.link(parent, "Pause", mini and 358 or 790, y, mini and 86 or 74, "Pause", paw_pause, paw_tools_tip, ui.small)
+        ui.link(parent, "Pause", mini and 191 or 790, y, mini and 86 or 74, "Pause", paw_pause, paw_tools_tip, ui.small)
     ui.bind(status, nil, function()
         if PartyAd.recruit_state == "paused" then
             return paw_tools_tip()

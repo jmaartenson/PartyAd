@@ -122,6 +122,49 @@ function F.activity_text(row)
     return row.activity_text
 end
 
+-- A public solo ad uses the picker, never the browsed activity, group
+-- targets or the private Finder packet. Keep each role readable in plain text.
+local preferred = { T = "tanking", H = "healing", D = "DPS" }
+local alternate = { T = "tank", H = "heal", D = "DPS" }
+local function pa_ad_role(letter, words)
+    return PartyAd.lfg_role_icon(P.role[letter]) .. " " .. words[letter]
+end
+function F.solo_ad(roles, choices, experience)
+    if not P.roles(roles) then return end
+    local _, career = P.identity()
+    if not career then return end
+    local prefix = "CR" .. math.floor(GameData.Player.level) .. " " .. career[2]
+    if career.icon then prefix = "<icon" .. career.icon .. "> " .. prefix end
+    local first = roles:sub(1, 1)
+    local suffix = "."
+    if #roles == 1 then
+        prefix = prefix .. " (" .. pa_ad_role(first, F.role_names) .. ")"
+    else
+        suffix = ". Prefer " .. pa_ad_role(first, preferred) .. ", can also " .. pa_ad_role(roles:sub(2, 2), alternate)
+        if #roles == 3 then suffix = suffix .. " or " .. pa_ad_role(roles:sub(3), alternate) end
+        suffix = suffix .. "."
+    end
+    prefix = prefix .. " LFG for "
+    local X = PartyAd.experience
+    local runs = X.activities(choices, experience)
+    if runs == "" then return end
+    -- Leave room for three wrapped lines, even for careers with long names.
+    -- Use preset abbreviations before we reach the public chat limit.
+    if #prefix + #runs + #suffix > 185 then
+        runs = X.activities(choices, experience, true)
+    end
+    local text = prefix .. runs .. suffix
+    if #text <= 220 then return text end
+    -- Mixed levels can push an eleven-run ad over budget. Keep every pick.
+    local compact = {}
+    for letter in roles:gmatch(".") do
+        compact[#compact + 1] = pa_ad_role(letter, F.role_names)
+    end
+    local who = career.icon and "<icon" .. career.icon .. ">" or career[2]
+    return who .. " CR" .. math.floor(GameData.Player.level) .. " " .. table.concat(compact, "/")
+        .. " LFG for " .. X.activities(choices, experience, "compact") .. "."
+end
+
 -- Summaries stay in local chat. Manual recruiting has no Finder deadline.
 local function pa_recruit_summary(activity, size, needs, listed)
     local group = activity .. " (" .. size .. "/6)"
@@ -201,6 +244,7 @@ function F.set_anything(enabled)
 end
 function F.defaults()
     local s = PartyAd.saved
+    PartyAd.experience.defaults()
     F.set_anything(s.use_anything)
     if not F.match_sounds[s.finder_match_sound] then
         s.finder_match_sound = "tip"
@@ -571,7 +615,7 @@ function F.retry()
 end
 
 -- Validated choices and local timer controls.
-function F.set_choices(roles, selected)
+function F.set_choices(roles, selected, experience)
     if session and session.joined then
         return false
     end
@@ -586,6 +630,7 @@ function F.set_choices(roles, selected)
         end
     end
     s.finder_roles, s.finder_activities = roles, copy
+    if experience then s.finder_experience = experience end
     D.changed()
     if view.mode == "seeking" then
         if roles == "" or not next(copy) then

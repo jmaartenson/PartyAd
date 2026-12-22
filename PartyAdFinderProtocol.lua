@@ -140,7 +140,69 @@ function P.identity()
     return code .. math.floor(level), careers[code]
 end
 
--- Strict envelopes. Unknown versions, commands and malformed offers are inert.
+-- Optional metadata goes before the listing ID so renewals still share a
+-- validated prefix. Keep the 11 activity positions stable across UI reorders.
+local positions = {
+    DBP = 1, SEW = 2, SAC = 2, SFP = 3, BRC = 3, BL = 4, GB = 5,
+    SIG = 6, BB = 6, HV = 7, BS = 8, LV = 9, MH = 10, RU = 11,
+}
+local function pa_keys()
+    local keys = {}
+    for code, key in pairs(by_code) do keys[positions[code]] = key end
+    return keys
+end
+local function pa_extra(levels)
+    return " V1." .. PartyAd.VERSION .. ",X" .. levels
+end
+local function pa_solo_fields(saved, codes)
+    local experience = saved.finder_experience
+    if not experience or not next(experience) then return codes end
+    local levels, mask, used = {}, 0, false
+    for i, key in ipairs(pa_keys()) do
+        if saved.finder_activities[key] then
+            mask = mask + 2 ^ (i - 1)
+            levels[#levels + 1] = experience[key] or 0
+            if experience[key] then used = true end
+        end
+    end
+    if not used then return codes end
+    local extra = pa_extra(table.concat(levels))
+    if #codes + #extra > P.max_bytes - 34 then codes = string.format("S%03X", mask) end
+    return codes .. extra, 3
+end
+local function pa_fields(token, row)
+    local revision, version, tail = token:match("^V([1-9]%d?)%.(%d%d?%d?%.%d%d?%d?%.%d%d?%d?)(.*)$")
+    if not revision then return false end
+    row.schema, row.addon_version = tonumber(revision), version
+    local seen = {}
+    while tail ~= "" do
+        local tag, value, rest = tail:match("^,([A-Z])([A-Z0-9]+)(.*)$")
+        if not tag or seen[tag] then return false end
+        seen[tag] = true
+        -- Unknown optional tags never affect eligibility or execute as text.
+        if tag == "X" then
+            if value:find("[^0-3]") or not value:find("[1-3]") then return false end
+            row.levels = value
+        end
+        tail = rest
+    end
+    return true
+end
+local function pa_read_levels(row)
+    local values, i = {}, 0
+    for _, key in ipairs(pa_keys()) do
+        if row.selected[key] then
+            i = i + 1
+            local level = tonumber(row.levels:sub(i, i))
+            if level and level > 0 then values[key] = level end
+        end
+    end
+    if i ~= #row.levels then return false end
+    row.experience, row.levels = values, nil
+    return true
+end
+
+-- PA1 is the major version. Only a marked extension may add fields.
 local widths = { LFG = 7, LFM = 8, END = 3 }
 local function pa_decimal(s, max)
     if not s or not s:match("^[1-9][0-9]*$") then
@@ -168,9 +230,10 @@ function P.decode(body)
         fields[#fields + 1] = token
     end
     local kind = fields[2]
-    if widths[kind] ~= #fields then
-        return
-    end
+    local width = widths[kind]
+    if not width then return end
+    local extended = kind ~= "END" and #fields == width + 1
+    if not extended and #fields ~= width then return end
     local id, num = fields[kind == "END" and 3 or #fields - 1]:match("^([A-Z0-9]+)%.([0-9]+)$")
     local rev = pa_decimal(num, 9999)
     if not rev or #id ~= 6 then
@@ -180,6 +243,7 @@ function P.decode(body)
     if kind == "END" then
         return row
     end
+    if extended and not pa_fields(fields[#fields - 2], row) then return end
     row.ttl = pa_decimal(fields[#fields], 300)
     local code, level = fields[3]:match("^([A-Z]+)([0-9]+)$")
     local career = careers[code]
@@ -195,6 +259,15 @@ function P.decode(body)
         end
         row.roles, row.selected = fields[4], {}
         local choices = fields[5]
+        if extended and choices:match("^S[0-7]%x%x$") then
+            local mask = tonumber(choices:sub(2), 16)
+            if mask == 0 then return end
+            for i, key in ipairs(pa_keys()) do
+                if math.floor(mask / 2 ^ (i - 1)) % 2 == 1 then row.selected[key] = true end
+            end
+            if row.levels and not pa_read_levels(row) then return end
+            return row
+        end
         local exclude = choices == "ALL" or choices:sub(1, 4) == "ALL/"
         if exclude then
             for _, item in ipairs(catalog) do row.selected[item.key] = true end
@@ -210,6 +283,7 @@ function P.decode(body)
         if P.selection(row.selected) ~= fields[5] then
             return
         end
+        if row.levels and not pa_read_levels(row) then return end
     else
         local count = fields[5]:match("^([1-6])/6$")
         local t, h, d, c = fields[6]:match("^([0-5])T([0-5])H([0-5])D(.*)$")
@@ -244,6 +318,10 @@ function P.decode(body)
             return
         end
         row.needs = { tank = t, healer = h, dps = d, carry = c, anything = anything, min_cr = cr, ward = ward }
+        if row.levels then
+            if #row.levels ~= 1 then return end
+            row.needs.experience, row.levels = tonumber(row.levels), nil
+        end
         row.openings = math.min(free, t + h + d + (c or 0))
     end
     return row
@@ -307,7 +385,8 @@ function P.offer(kind, activity, size, needs)
             return
         end
         local farms = saved.finder_activities.pq_mayhem or saved.finder_activities.pq_ruin
-        return "PA1 LFG " .. identity .. " " .. saved.finder_roles .. " " .. codes, farms and 2 or 0
+        local fields, format = pa_solo_fields(saved, codes)
+        return "PA1 LFG " .. identity .. " " .. saved.finder_roles .. " " .. fields, format or (farms and 2 or 0)
     end
     if not by_key[activity] or not size or not needs then
         return
@@ -329,5 +408,6 @@ function P.offer(kind, activity, size, needs)
         .. math.min(free, needs.dps)
         .. "D"
         .. (needs.carry and math.min(free, needs.carry) .. (needs.anything and "A" or "C") or "")
-        .. (minimum and "/" .. (needs.min_cr or 0) .. "/" .. (needs.ward or 0) or ""), format
+        .. (minimum and "/" .. (needs.min_cr or 0) .. "/" .. (needs.ward or 0) or "")
+        .. (needs.experience and pa_extra(needs.experience) or ""), needs.experience and 3 or format
 end

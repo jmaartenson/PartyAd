@@ -131,7 +131,7 @@ end
 
 -- Move only the chosen role. Preserve the order of the other offers.
 local function paw_prefer(role)
-    if not role or W.settings_draft or view.unavailable or PartyAd.finder.status().mode == "leading" then
+    if not role or W.settings_draft or W.experience_draft or view.unavailable or PartyAd.finder.status().mode == "leading" then
         return
     end
     local picks = paw_picks()
@@ -160,7 +160,7 @@ end
 
 local function paw_change(role, index)
     local F = PartyAd.finder
-    if W.settings_draft or F.status().mode == "leading" then
+    if W.settings_draft or W.experience_draft or F.status().mode == "leading" then
         return
     end
     local picks = paw_picks()
@@ -243,6 +243,42 @@ local function paw_toggle_players()
     W.DrawFinder()
 end
 
+-- Picks are replaced as a unit. Incoming listings and clocks don't rebuild the ad.
+local ad = {}
+local function paw_draw_ad()
+    local F, picks = PartyAd.finder, paw_picks()
+    local roles, choices = picks.finder_roles, picks.finder_activities
+    local draft = W.experience_draft
+    local levels = draft and draft.levels or PartyAd.saved.finder_experience
+    local revision = draft and draft.revision
+    local player = GameData.Player
+    local career = type(player.career) == "table" and player.career.line or player.career or player.careerLine
+    if ad.roles ~= roles or ad.choices ~= choices or ad.level ~= player.level or ad.career ~= career
+        or ad.levels ~= levels or ad.revision ~= revision then
+        ad.roles, ad.choices, ad.level, ad.career = roles, choices, player.level, career
+        ad.levels, ad.revision = levels, revision
+        ad.text = F.solo_ad(roles, choices, levels)
+    end
+    local reason = view.unavailable
+        or (F.status().mode == "leading" and "Advertise your group in Recruit players.")
+        or (not F.solo() and "You're already in a group.")
+        or (not ad.text and "Choose a role and an activity.")
+    local blocked = reason or ((view.edit or draft) and "Apply or cancel your changes first.")
+        or (not PartyAd.get_finder_channel_state().has_lfg and PartyAd.LFG_CHANNEL_REQUIRED_NOTE)
+    ui.text(f .. "AdPreview", reason or ad.text, reason and ui.muted or ui.ink)
+    ui.action(f .. "Advertise", "Advertise in LFG", blocked, ad.text)
+    if not blocked then return ad.text end
+end
+
+local function paw_advertise()
+    if W.settings_draft or not W.FinderShowing() then return end
+    local shown = ad.text
+    if shown and paw_draw_ad() == shown and not PartyAd.advertise_lfg(shown) then
+        PartyAd.finder_channel.check_membership()
+        paw_draw_ad()
+    end
+end
+
 -- Explicit actions. A different role assignment invalidates the first click.
 local function paw_primary()
     if W.settings_draft then
@@ -258,7 +294,14 @@ local function paw_primary()
     if ui.connection() then
         return
     end
-    if view.edit then
+    if W.experience_draft then
+        local experience, picks = W.experience_draft, paw_picks()
+        W.experience_draft = nil
+        if status.mode == experience.mode and (view.edit or experience.revision > 0) then
+            ui.report(F.set_choices(picks.finder_roles, picks.finder_activities, experience.levels))
+            view.edit = nil
+        end
+    elseif view.edit then
         local draft = view.edit
         view.edit = nil
         if status.mode == "seeking" then
@@ -290,7 +333,9 @@ local function paw_stop()
         return
     end
     view.confirm = nil
-    if view.edit then
+    if W.experience_draft then
+        W.experience_draft = nil
+    elseif view.edit then
         view.edit, view.focus = nil, nil
     else
         PartyAd.finder.stop()
@@ -303,7 +348,7 @@ local extra_line = {}
 local function paw_align_group(slot, minimum)
     if extra_line[slot] == minimum then return end
     extra_line[slot] = minimum
-    local top, bottom = minimum and 4 or 13, minimum and 29 or 44
+    local top, bottom = minimum and 0 or 9, minimum and 21 or 35
     local function move(key, x, y)
         WindowClearAnchors(slot .. key)
         WindowAddAnchor(slot .. key, "topleft", slot, "topleft", x, y)
@@ -322,7 +367,10 @@ local function paw_player(slot, row)
     local roles = #row.roles == 3 and "Any role" or ui.role_text(row.roles)
     ui.text(slot .. "Player", ui.fit(slot .. "Player", row.name, 140), row.mine and ui.gold or ui.ink)
     ui.text(slot .. "Roles", roles, #row.roles == 1 and ui.role_color(row.roles) or ui.ink)
-    ui.text(slot .. "Activities", ui.fit(slot .. "Activities", ui.activities(row), 286), ui.muted)
+    local activity = view.scope and ui.activity(view.scope) or ui.activities(row)
+    local level = view.scope and row.experience and row.experience[view.scope]
+    if level then activity = activity .. " / " .. PartyAd.experience.level[level] end
+    ui.text(slot .. "Activities", ui.fit(slot .. "Activities", activity, 286), ui.muted)
 end
 
 local function paw_groups()
@@ -401,7 +449,7 @@ local function paw_groups()
             ui.show(slot .. "Name", not players)
             ui.show(slot .. "Size", not players)
             ui.show(slot .. "Need", not players)
-            local minimum = not players and PartyAd.minimums.text(row.needs) or ""
+            local minimum = not players and PartyAd.experience.requirements(row.needs) or ""
             paw_align_group(slot, minimum ~= "")
             ui.show(slot .. "Minimum", minimum ~= "")
             if minimum ~= "" then ui.text(slot .. "Minimum", minimum, inactive and ui.dim or ui.gold) end
@@ -506,6 +554,10 @@ function W.DrawFinder(time_only)
     local reason = ui.connection()
     view.off = channel.enabled == false
     view.unavailable = view.off and ui.finder_off_hint or reason
+    if setting or view.unavailable or (W.experience_draft and W.experience_draft.mode ~= s.mode) then
+        W.experience_draft = nil
+    end
+    local experience = W.experience_draft
     if s.mode ~= "seeking" or view.unavailable then
         view.edit = nil
     end
@@ -538,7 +590,7 @@ function W.DrawFinder(time_only)
     ui.text(f .. "Status", status, (reason or editing or updating) and ui.gold or ui.green)
     ui.show(f .. "More", not setting)
     ui.show(f .. "Less", not setting)
-    ui.show(f .. "Stop", not idle or setting)
+    ui.show(f .. "Stop", not idle or setting or experience ~= nil)
     ui.show(f .. "Browse", not setting and (view.lineup or idle))
     ui.show(f .. "Players", not setting and channel.state ~= "failed")
     ui.show(f .. "OpenSettings", not setting and view.off)
@@ -548,6 +600,7 @@ function W.DrawFinder(time_only)
     ui.show(g, not setting and not view.lineup)
     ui.show(p, not setting and view.lineup)
     W.SetSettingsVisible(setting)
+    W.DrawExperience()
     if setting then
         view.confirm = nil
         W.DrawSettings()
@@ -565,11 +618,16 @@ function W.DrawFinder(time_only)
     ui.text(f .. "RoleTitle", "Roles", reason and ui.dim or ui.gold)
     ui.text(f .. "ActTitle", "Activities", reason and ui.dim or ui.gold)
     ui.text(f .. "FarmTitle", "Public quests", reason and ui.dim or ui.gold)
-    ui.text(f .. "Count", count .. " selected", reason and ui.dim or ui.muted)
+    ui.text(f .. "Count", "(" .. count .. ")", reason and ui.dim or ui.muted)
     local locked = view.unavailable
         or (leading and "You are recruiting. Change your group's activity in Recruit players.")
+        or (experience and "Apply or cancel your experience changes first.")
+    for _, key in ipairs({ "ActTitle", "Count", "Experience", "SelectAll", "FarmLine", "FarmTitle" }) do
+        ui.show(f .. key, not experience)
+    end
+    ui.action(f .. "Experience", "Experience...", locked or (count == 0 and "Select an activity first.")
+        or (roles == "" and view.edit and "Select a role first."))
     local multiple = #roles > 1 and not locked
-    ui.show(f .. "RoleHint", multiple)
     local counts = not view.unavailable and F.activity_counts()
     view.all_selected = count > 0 and count == #activities
     local bulk = view.all_selected and "Clear all" or "Select all"
@@ -586,7 +644,7 @@ function W.DrawFinder(time_only)
         end
     end
     for i = 1, F.activity_slots do
-        local item = activities[i]
+        local item = not experience and activities[i] or nil
         local key = f .. "Activity" .. i
         ui.show(key .. "Check", item ~= nil)
         ui.show(key .. "Name", item ~= nil)
@@ -616,6 +674,7 @@ function W.DrawFinder(time_only)
         paw_groups()
     end
     paw_tick(s)
+    paw_draw_ad()
     local valid = count > 0 and roles ~= ""
     ui.action(
         f .. "Players",
@@ -623,6 +682,14 @@ function W.DrawFinder(time_only)
         view.unavailable,
         view.scope or view.players
     )
+    if experience then
+        ui.show(f .. "Browse", false)
+        ui.text(f .. "Hint", view.edit and "Apply updates your activities, roles and experience."
+            or "Experience is optional and saved per activity.", ui.muted)
+        ui.action(f .. "Start", "Apply", false, experience)
+        ui.action(f .. "Stop", "Cancel", false, experience)
+        return
+    end
     if editing then
         local prompt = live and "Green shows your live listing. Apply to update it." or "Apply to update your listing."
         if not valid then
@@ -695,7 +762,7 @@ end
 
 -- Build page controls only on first use.
 local function paw_build_groups()
-    ui.make(f, "Group", "Panel", 427, 99, 434, 478, true)
+    ui.make(f, "Group", "Panel", 427, 99, 434, 384, true)
     ui.label(g, "Heading", 14, 5, 155, "Groups", ui.gold, ui.heading, "left", 31)
     ui.label(g, "Totals", 187, 8, 232, "", ui.muted, ui.font, "right")
     ui.label(g, "Empty", 13, 99, 405, "", ui.muted, ui.font, "center", 98)
@@ -712,20 +779,20 @@ local function paw_build_groups()
     end)
     for i = 1, PAGE_SIZE do
         local index = i
-        local slot = ui.make(g, tostring(i), "Panel", 9, 44 + (i - 1) * 86, 416, 81, true)
-        ui.fill(slot, "Bg", 0, 0, 416, 81, 27, 30, 36)
-        ui.image(slot, "Icon", 10, 23, 32)
+        local slot = ui.make(g, tostring(i), "Panel", 9, 39 + (i - 1) * 70, 416, 65, true)
+        ui.fill(slot, "Bg", 0, 0, 416, 65, 27, 30, 36)
+        ui.image(slot, "Icon", 10, 16, 32)
         extra_line[slot] = false
-        ui.label(slot, "Title", 52, 13, 212, "", ui.ink, ui.font, "leftcenter")
-        ui.label(slot, "Player", 52, 13, 142, "", ui.ink, ui.font, "leftcenter")
-        ui.label(slot, "Roles", 197, 13, 120, "", ui.ink, ui.small, "leftcenter")
-        ui.label(slot, "Activities", 52, 44, 290, "", ui.muted, ui.small, "leftcenter")
-        ui.label(slot, "Name", 52, 44, 111, "", ui.muted, ui.small, "leftcenter")
-        ui.label(slot, "Need", 167, 44, 175, "", ui.ink, ui.small, "leftcenter")
-        ui.label(slot, "Minimum", 52, 54, 290, "", ui.gold, ui.small, "leftcenter", 23)
-        ui.label(slot, "Size", 269, 13, 53, "", ui.gold, ui.font, "center")
-        ui.label(slot, "Age", 346, 44, 65, "", ui.muted, ui.small, "center")
-        local hit = ui.make(slot, "Detail", "Button_Default", 0, 0, 321, 81, true)
+        ui.label(slot, "Title", 52, 9, 212, "", ui.ink, ui.font, "leftcenter")
+        ui.label(slot, "Player", 52, 9, 142, "", ui.ink, ui.font, "leftcenter")
+        ui.label(slot, "Roles", 197, 9, 120, "", ui.ink, ui.small, "leftcenter")
+        ui.label(slot, "Activities", 52, 35, 290, "", ui.muted, ui.small, "leftcenter")
+        ui.label(slot, "Name", 52, 35, 111, "", ui.muted, ui.small, "leftcenter")
+        ui.label(slot, "Need", 167, 35, 175, "", ui.ink, ui.small, "leftcenter")
+        ui.label(slot, "Minimum", 52, 42, 355, "", ui.gold, ui.small, "leftcenter", 23)
+        ui.label(slot, "Size", 269, 9, 53, "", ui.gold, ui.font, "center")
+        ui.label(slot, "Age", 346, 35, 65, "", ui.muted, ui.small, "center")
+        local hit = ui.make(slot, "Detail", "Button_Default", 0, 0, 321, 65, true)
         ui.bind(hit, nil, function()
             local row = view.rows[index]
             if not row then
@@ -734,7 +801,7 @@ local function paw_build_groups()
             return ui.row_info(row, false, not view.players)
         end)
         ui.bind(slot .. "Age", nil, "Time since the last Finder update. Listings refresh automatically.")
-        ui.link(slot, "Action", 321, 13, 95, "Whisper", function()
+        ui.link(slot, "Action", 321, 9, 95, "Whisper", function()
             local row = view.rows[index]
             if row and not row.mine and (view.players or row.openings > 0) and not row.stale then
                 ui.report(PartyAd.finder.whisper(row))
@@ -750,19 +817,19 @@ local function paw_build_groups()
 end
 
 local function paw_build_lineup()
-    ui.make(f, "Lineup", "Panel", 427, 99, 434, 478, true)
+    ui.make(f, "Lineup", "Panel", 427, 99, 434, 384, true)
     ui.label(p, "Heading", 13, 5, 291, "", ui.gold, ui.heading, "left", 32)
     ui.label(p, "Count", 299, 8, 119, "", ui.green, ui.font, "right")
     ui.label(p, "Note", 13, 45, 405, "", ui.muted, ui.small, "left", 48)
     ui.bind(p .. "Count", nil, "Players who could form a group with you. Nobody has been invited.")
     for i = 1, 6 do
         local index = i
-        local slot = ui.make(p, tostring(i), "Panel", 10, 100 + (i - 1) * 62, 416, 56, true)
-        ui.fill(slot, "Bg", 0, 0, 416, 56, 28, 32, 38)
-        ui.image(slot, "Icon", 8, 12, 31)
-        ui.label(slot, "Name", 44, 15, 169, "", ui.ink, ui.font, "leftcenter")
-        ui.label(slot, "Role", 216, 15, 86, "", ui.ink, ui.font, "leftcenter")
-        ui.label(slot, "Offered", 304, 15, 104, "", ui.muted, ui.small, "rightcenter")
+        local slot = ui.make(p, tostring(i), "Panel", 10, 93 + (i - 1) * 49, 416, 45, true)
+        ui.fill(slot, "Bg", 0, 0, 416, 45, 28, 32, 38)
+        ui.image(slot, "Icon", 8, 7, 31)
+        ui.label(slot, "Name", 44, 9, 169, "", ui.ink, ui.font, "leftcenter")
+        ui.label(slot, "Role", 216, 9, 86, "", ui.ink, ui.font, "leftcenter")
+        ui.label(slot, "Offered", 304, 9, 104, "", ui.muted, ui.small, "rightcenter")
         ui.bind(slot, nil, function()
             local row = view.plan and view.plan.members and view.plan.members[index]
             return ui.row_info(row)
@@ -771,6 +838,7 @@ local function paw_build_lineup()
 end
 
 function W.OpenFinder()
+    W.experience_draft = nil
     view.scope, view.edit = nil, nil
     W.settings_draft, view.focus, view.confirm, view.plan = nil, nil, nil, nil
     view.lineup, view.players, view.page = false, false, 1
@@ -791,30 +859,27 @@ function W.OpenFinder()
     local career = player.careerLine or (type(player.career) == "table" and player.career.line) or player.career
     ui.image(f, "PlayerIcon", 24, 47, 30)
     ui.portrait(f .. "PlayerIcon", { career_line = tonumber(career) })
-    local name = string.match(tostring(player.name or ""), "^[^^]*")
-    local label = f .. "Player"
-    ui.label(f, "Player", 61, 53, 221, "", ui.ink, ui.font, "leftcenter")
-    ui.text(label, ui.fit(label, name, 218))
-    ui.label(f, "Status", 288, 53, 218, "", ui.green, ui.font, "center")
-    ui.label(f, "Time", 647, 53, 128, "", ui.ink, ui.font, "center")
+    ui.bind(f .. "PlayerIcon", nil, string.match(tostring(player.name or ""), "^[^^]*"))
+    ui.label(f, "Status", 484, 53, 138, "", ui.green, ui.small, "center")
+    ui.label(f, "Time", 699, 53, 84, "", ui.ink, ui.small, "center")
     ui.bind(f .. "Time", nil, "How long Finder lists you. Set the default in Settings.")
-    ui.link(f, "Less", 558, 53, 86, "-5 min", function()
+    ui.link(f, "Less", 623, 53, 76, "-5 min", function()
         W.AdjustTime(-5)
     end, ui.less_hint)
-    ui.link(f, "More", 775, 53, 84, "+5 min", function()
+    ui.link(f, "More", 783, 53, 77, "+5 min", function()
         W.AdjustTime(5)
     end, ui.more_hint)
-    ui.fill(f, "Divider", 418, 103, 1, 507, 69, 76, 86)
-    ui.label(f, "RoleTitle", 30, 104, 82, "Roles", ui.gold, ui.heading, "left", 31)
-    ui.label(f, "RoleHint", 114, 103, 284, "Right-click a role to star it", ui.muted, ui.small, "rightcenter")
+    ui.fill(f, "Divider", 418, 103, 1, 410, 69, 76, 86)
+    ui.label(f, "RoleTitle", 61, 51, 55, "Roles", ui.gold, ui.font, "leftcenter")
+    ui.bind(f .. "RoleTitle", nil, "Tick the roles you can play. Right-click a checked role to star it.")
     for i, role in ipairs(role_order) do
-        local key, letter, x = "Role" .. role, role, 24 + (i - 1) * 130
-        ui.fill(f, key .. "Tile", x, 133, 119, 30, 27, 30, 36)
-        ui.fill(f, key .. "Live", x, 133, 119, 30, 26, 55, 45)
-        ui.check(f, key, x + 4, 137, 88, ui.roles[role], function()
+        local key, letter, x = "Role" .. role, role, 116 + (i - 1) * 122
+        ui.fill(f, key .. "Tile", x, 48, 119, 30, 27, 30, 36)
+        ui.fill(f, key .. "Live", x, 48, 119, 30, 26, 55, 45)
+        ui.check(f, key, x + 4, 52, 88, ui.roles[role], function()
             paw_change(letter)
         end, "Right-click a checked role to make it your first choice.", ui.role_color(role))
-        local star = ui.make(f, key .. "Star", "ActionButtonGroup_Default_IconTemplate", x + 92, 135, 24, 26, true)
+        local star = ui.make(f, key .. "Star", "ActionButtonGroup_Default_IconTemplate", x + 92, 50, 24, 26, true)
         DynamicImageSetTexture(star, "EA_HUD_01", 0, 0)
         -- The icon template defaults to 64x64, larger than the star's atlas slice.
         DynamicImageSetTextureDimensions(star, 28, 30)
@@ -830,17 +895,20 @@ function W.OpenFinder()
             return "Prefer " .. ui.roles[letter] .. " as your first choice."
         end, false, f .. key)
     end
-    ui.make(f, "Divider2", "HorizontalResizeImage_DefaultSeparatorMiddle", 26, 171, 372, 8)
-    ui.label(f, "ActTitle", 30, 188, 128, "Activities", ui.gold, ui.heading, "left", 32)
-    ui.label(f, "Count", 159, 186, 110, "", ui.muted, ui.small, "center")
-    ui.link(f, "SelectAll", 270, 186, 128, "Select all", paw_toggle_all, function()
+    ui.label(f, "ActTitle", 30, 104, 103, "Activities", ui.gold, ui.heading, "left", 32)
+    ui.label(f, "Count", 136, 103, 37, "", ui.muted, ui.small, "leftcenter")
+    ui.link(f, "Experience", 174, 102, 126, "Experience...", function()
+        view.confirm = nil
+        W.OpenExperience(paw_picks())
+    end, "Set your experience for the selected activities.")
+    ui.link(f, "SelectAll", 301, 102, 97, "Select all", paw_toggle_all, function()
         return view.all_selected and "Clear all activities." or "Select all activities."
     end)
-    ui.make(f, "FarmLine", "HorizontalResizeImage_DefaultSeparatorMiddle", 26, 509, 372, 8)
-    ui.label(f, "FarmTitle", 30, 523, 346, "Public quests", ui.gold, ui.heading, "left", 31)
+    ui.make(f, "FarmLine", "HorizontalResizeImage_DefaultSeparatorMiddle", 26, 411, 372, 8)
+    ui.label(f, "FarmTitle", 30, 424, 346, "Public quests", ui.gold, ui.heading, "left", 31)
     for i = 1, PartyAd.finder.activity_slots do
-        local index, key, y = i, "Activity" .. i, 221 + (i - 1) * 32 + (i >= 10 and 48 or 0)
-        ui.fill(f, key .. "Live", 24, y - 4, 372, 30, 26, 55, 45)
+        local index, key, y = i, "Activity" .. i, 139 + (i - 1) * 30 + (i >= 10 and 46 or 0)
+        ui.fill(f, key .. "Live", 24, y - 3, 372, 28, 26, 55, 45)
         local box = ui.make(f, key .. "Check", "Button_DefaultCheckBox", 30, y, 22, 22, true)
         ButtonSetStayDownFlag(box, true)
         local function toggle()
@@ -861,7 +929,18 @@ function W.OpenFinder()
     paw_build_lineup()
     W.BuildSettings()
     ui.link(f, "OpenSettings", 534, 262, 220, "Open Settings", W.ShowSettings, ui.finder_off_hint)
-    ui.label(f, "Hint", 439, 582, 412, "", ui.muted, ui.small, "left", 43)
+    ui.label(f, "Hint", 439, 488, 412, "", ui.muted, ui.small, "left", 38)
+    local ad_y = ui.ad_panel(f)
+    local title = ui.label(f, "AdTitle", 29, ad_y + 8, 385, "Public LFG advertisement preview", ui.gold)
+    local hint_x = 39 + math.min(LabelGetTextDimensions(title), 385)
+    ui.label(f, "AdHint", hint_x, ad_y + 9, 165, "(chat only)", ui.muted, ui.small)
+    ui.label(f, "AdPreview", 29, ad_y + 34, 570, "", ui.ink, ui.small, "left", 54)
+    ui.button(f, "Advertise", 617, ad_y + 24, 233, "Advertise in LFG", paw_advertise, function()
+        if PartyAd.finder.status().mode == "idle" then
+            return "Post once in LFG. Use Find Group to list in Finder."
+        end
+        return "Post once in LFG."
+    end)
     ui.link(f, "Players", 20, W.footer_y + 18, 178, "All players", paw_toggle_players, function()
         return view.players and not view.scope and "Show groups listed in Finder."
             or "List everyone currently looking for a group in Finder."
@@ -876,6 +955,7 @@ function W.OpenFinder()
         if W.settings_draft then
             return "Discard unsaved settings."
         end
+        if W.experience_draft then return "Discard experience changes." end
         if view.edit then
             return "Discard your edits."
         end
@@ -885,6 +965,7 @@ function W.OpenFinder()
         if W.settings_draft then
             return "Save pending changes."
         end
+        if W.experience_draft then return "Save your experience for the selected activities." end
         if view.edit then
             if view.edit.finder_roles == "" or not next(view.edit.finder_activities) then
                 return "Remove your solo listing for every activity."

@@ -6,9 +6,11 @@ The [PartyAd icon](https://maartenson.net/partyad-0.3.0-horn.png) opens the addo
 
 ## Finding a group
 
-In [Find a group](https://maartenson.net/partyad-0.3.0-finder.png), list the runs you're up for and the roles you can play. You can also see [who's LFG](https://maartenson.net/partyad-0.3.0-players.png) without listing yourself.
+In [Find a group](https://maartenson.net/partyad-0.3.0-finder.png), pick the activities you're up for and the roles you can play. **Find Group** lists you in Finder. **Advertise in LFG** posts the preview once in public chat, even if you're unlisted.
 
-Your listing stays active for the time you set in [Settings](https://maartenson.net/partyad-0.3.0-settings.png) (**60 minutes by default**).
+You can also set your [experience](https://maartenson.net/partyad-0.3.0-experience.png) per activity.
+
+Your Finder listing stays active for the time you set in [Settings](https://maartenson.net/partyad-0.3.0-settings.png) (**60 minutes by default**). You can also see [who's LFG](https://maartenson.net/partyad-0.3.0-players.png) without listing yourself.
 
 ## Starting a group
 
@@ -22,11 +24,13 @@ In [Recruit players](https://maartenson.net/partyad-0.3.0-recruit.png), choose a
 
 Click the arrows beside **Carry** to switch to **Anything** when any role will do. If all six spots are taken, lower a role target first.
 
-Tick **Career rank** or **Ward** under **Minimums** to show what you're looking for. Click the rank or ward to change it. You decide who to invite.
+Set a minimum career rank, ward or experience to show what you're looking for in Finder, your party note and LFG. You decide who to invite.
+
+Only players on PartyAd 0.3.5 or later can see Finder listings that include experience.
 
 You can still use **Custom...** and recruit the usual way with party notes and public LFG.
 
-The movable **Compact view** works whether you're [looking for a group](https://maartenson.net/partyad-0.3.0-mini.png) or [recruiting](https://maartenson.net/partyad-0.3.0-compact-group.png).
+The movable **Compact view** works whether you're [looking for a group](https://maartenson.net/partyad-0.3.0-mini.png) or [recruiting](https://maartenson.net/partyad-0.3.0-compact-group.png). You can advertise in LFG from there when recruiting.
 
 ## Custom chat channel
 

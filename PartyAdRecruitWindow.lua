@@ -264,6 +264,7 @@ local function paw_discovered_rows()
         ui.image(b, prefix .. "Icon", 444, y + 6, 30)
         local baseline = y + 8
         ui.label(b, prefix .. "Name", 484, baseline, 134, "", ui.ink, ui.font, "leftcenter")
+        ui.label(b, prefix .. "Experience", 484, y + 22, 134, "", ui.gold, ui.small, "leftcenter", 20)
         ui.label(b, prefix .. "Role", 623, baseline, 83, "", ui.ink, ui.font, "leftcenter")
         ui.label(b, prefix .. "Age", 707, baseline, 50, "", ui.muted, ui.small, "center")
         local hit = ui.make(b, prefix .. "Detail", "Button_Default", 437, y, 270, 43, true)
@@ -301,7 +302,18 @@ function W.RefreshCandidateTimes()
     end
 end
 
-local parts = { "Shade", "Name", "Role", "Icon", "Age", "Action", "Detail" }
+local parts = { "Shade", "Name", "Experience", "Role", "Icon", "Age", "Action", "Detail" }
+local two_lines = {}
+local function paw_experience(slot, row, purpose)
+    local level = row.experience and row.experience[purpose]
+    local stacked = level ~= nil
+    if (two_lines[slot] or false) ~= stacked then
+        two_lines[slot] = stacked
+        WindowClearAnchors(slot .. "Name")
+        WindowAddAnchor(slot .. "Name", "topleft", slot .. "Shade", "topleft", 47, stacked and 0 or 8)
+    end
+    ui.text(slot .. "Experience", level and PartyAd.experience.level[level] or "")
+end
 local function paw_messages(chat)
     local has_rows = chat and #chat > 0
     ui.show(b .. "ClearLabel", has_rows == true)
@@ -440,6 +452,7 @@ function W.RefreshDiscovered()
         state.rows[count] = row
         local slot = b .. "Person" .. count
         local verb = row.mine and "You" or row.pending and "Pending" or paw_whisper_only(row) and "Whisper" or "Invite"
+        paw_experience(slot, row, mode)
         ui.portrait(slot .. "Icon", row)
         ui.text(
             slot .. "Name",
@@ -647,6 +660,9 @@ function W.RefreshRecruitCounts(missing, counts)
     end
     local icon, hint = ui.privacy(missing.spots)
     state.privacy = hint
+    local reason = PartyAd.note_action_reason()
+    ui.action(b .. "Update", "Update", reason)
+    ui.action(b .. "Clear", "Clear", reason)
     ui.set_icon(b .. "Privacy", icon, icon == 370 and 64 or 32)
     ui.text(b .. "Progress", tostring(6 - missing.spots) .. "/6 in party")
     ui.text(b .. "GoalHead", PartyAd.saved.use_detected_roles_for_needs and "Target" or "Request")
@@ -710,7 +726,8 @@ local function paw_refresh_minimums(purpose)
     ui.show(b .. "MinimumWardAccent", ward)
     ui.action(b .. "MinimumCRValue", tostring(rank), false, purpose, cr and ui.gold or ui.muted)
     ui.action(b .. "MinimumWardValue", M.wards[entry.ward] or "Choose ward", false, purpose, ward and ui.gold or ui.muted)
-    ui.action(b .. "MinimumReset", "Reset", not PartyAd.saved.minimums[purpose] and "Using the suggested values.", purpose)
+    local changed = PartyAd.saved.minimums[purpose] or PartyAd.saved.leader_experience[purpose]
+    ui.action(b .. "MinimumReset", "Reset", not changed and "Using the suggested values.", purpose)
     ui.show(b .. "MinimumMinus", rank > 1)
     ui.show(b .. "MinimumPlus", rank < 40)
 end
@@ -729,49 +746,63 @@ local function paw_build_minimums()
         entry.show_cr = true
         paw_minimum_changed()
     end
-    ui.label(b, "MinimumTitle", 29, 409, 200, "Minimums", ui.gold, ui.font, "leftcenter", 28)
-    ui.fill(b, "MinimumRankBg", 26, 440, 372, 48, 24, 28, 35)
+    ui.label(b, "MinimumTitle", 29, 409, 166, "Minimums", ui.gold, ui.font, "leftcenter", 28)
+    ui.fill(b, "MinimumRankBg", 26, 440, 254, 48, 24, 28, 35)
     ui.fill(b, "MinimumRankAccent", 26, 440, 3, 48, 194, 149, 74)
-    ui.check(b, "MinimumCR", 39, 453, 203, "Career rank", function()
+    ui.check(b, "MinimumCR", 39, 453, 138, "Career rank", function()
         local entry, rank = M.get(PartyAd.get_purpose_mode(), true)
         entry.cr, entry.show_cr = rank, not entry.show_cr
         paw_minimum_changed()
     end, "Show the minimum career rank in Finder, your party note and LFG ad.")
-    ui.bind(ui.make(b, "MinimumMinus", "Button_DefaultMinus", 257, 455, 18, 18, true), function()
+    ui.bind(ui.make(b, "MinimumMinus", "Button_DefaultMinus", 182, 455, 18, 18, true), function()
         step(-1)
     end, "Lower the minimum career rank.")
     -- Centre digits on the 28x28 face of the 31x32 artwork, excluding the shadow.
-    art("RankCircle", 293, 445, 42, 42, "Rank-Circle", 31, 32)
-    local badge = ui.label(b, "MinimumCRValue", 293, 445, 38, "", ui.muted, ui.font, "center", 37)
+    art("RankCircle", 207, 445, 42, 42, "Rank-Circle", 31, 32)
+    local badge = ui.label(b, "MinimumCRValue", 207, 445, 38, "", ui.muted, ui.font, "center", 37)
     WindowSetLayer(badge, Window.Layers.SECONDARY)
     ui.bind(badge, function()
         paw_minimum_menu(true)
     end, "Choose a rank. Use + or - to adjust by one.", true)
-    ui.bind(ui.make(b, "MinimumPlus", "Button_DefaultPlus", 349, 455, 18, 18, true), function()
+    ui.bind(ui.make(b, "MinimumPlus", "Button_DefaultPlus", 252, 455, 18, 18, true), function()
         step(1)
     end, "Raise the minimum career rank.")
-    ui.fill(b, "MinimumWardBg", 437, 440, 412, 48, 24, 28, 35)
-    ui.fill(b, "MinimumWardAccent", 437, 440, 3, 48, 78, 126, 174)
-    ui.check(b, "MinimumWard", 450, 453, 142, "Ward", function()
+    ui.fill(b, "MinimumWardBg", 292, 440, 280, 48, 24, 28, 35)
+    ui.fill(b, "MinimumWardAccent", 292, 440, 3, 48, 78, 126, 174)
+    ui.check(b, "MinimumWard", 304, 453, 82, "Ward", function()
         local key = PartyAd.get_purpose_mode()
         if not M.get(key).ward then return paw_minimum_menu(false) end
         local entry = M.get(key, true)
         entry.show_ward = not entry.show_ward
         paw_minimum_changed()
     end, "Show the ward you want. Finder doesn't check a player's gear.")
-    ui.fill(b, "MinimumPicker", 599, 446, 237, 36, 14, 15, 19)
+    ui.fill(b, "MinimumPicker", 388, 446, 176, 36, 14, 15, 19)
     for i = 1, 5 do
-        ui.show(ui.image(b, "MinimumSigil" .. i, 605, 444, 40), false)
+        ui.show(ui.image(b, "MinimumSigil" .. i, 389, 445, 38), false)
     end
-    art("Arrow", 804, 459, 14, 10, "Down-Arrow-Buttonface-HIGHLIGHTED", 18, 13)
-    local picker = ui.label(b, "MinimumWardValue", 599, 446, 237, "", ui.muted, ui.font, "center", 36)
+    art("Arrow", 542, 459, 14, 10, "Down-Arrow-Buttonface-HIGHLIGHTED", 18, 13)
+    local picker = ui.label(b, "MinimumWardValue", 388, 446, 176, "", ui.muted, ui.font, "center", 36)
     ui.bind(picker, function()
         paw_minimum_menu(false)
     end, "Choose a ward for this activity.", true)
-    ui.link(b, "MinimumReset", 756, 410, 93, "Reset", function()
-        PartyAd.saved.minimums[PartyAd.get_purpose_mode()] = nil
+    ui.link(b, "MinimumReset", 771, 410, 78, "Reset", function()
+        local key = PartyAd.get_purpose_mode()
+        PartyAd.saved.minimums[key], PartyAd.saved.leader_experience[key] = nil, nil
         paw_minimum_changed()
-    end, "Turn both minimums off and restore this activity's suggestions.", ui.small)
+    end, "Clear rank, ward and experience for this activity.", ui.small)
+    ui.label(b, "ExperienceTitle", 586, 409, 155, "Experience", ui.gold, ui.font, "leftcenter", 28)
+    ui.fill(b, "ExperienceField", 584, 440, 265, 48, 24, 28, 35)
+    W.ExperienceArrow(b, "ExperienceArrow", 817, 459)
+    local field = ui.label(b, "Experience", 592, 446, 249, "", ui.blue, ui.font, "center", 36)
+    ui.bind(field, function()
+        local key = PartyAd.get_purpose_mode()
+        local prefs = PartyAd.saved.leader_experience
+        W.ExperienceMenu(field, PartyAd.experience.wanted, prefs[key], function(level)
+            if not W.IsShowing() or key ~= PartyAd.get_purpose_mode() then return end
+            prefs[key] = level
+            paw_minimum_changed()
+        end)
+    end, "Show your preference in Finder, your party note and LFG.", true)
 end
 
 -- A remembered purpose is only a draft. Typing one never starts recruiting.
@@ -809,6 +840,14 @@ function W.RefreshRecruit()
         end
     end
     state.supported = supported
+    for _, key in ipairs({ "Experience", "ExperienceTitle", "ExperienceField", "ExperienceArrow" }) do
+        ui.show(b .. key, supported)
+    end
+    if supported then
+        local level = PartyAd.saved.leader_experience[purpose] or 0
+        local label = level == 3 and "Experienced" or PartyAd.experience.wanted[level]
+        ui.action(b .. "Experience", label, false, purpose, level > 0 and ui.gold or ui.blue)
+    end
     paw_refresh_assignments()
     local status = PartyAd.finder.status()
     local leading = status.mode == "leading"
@@ -880,6 +919,9 @@ function W.BuildRecruit()
     ui.fill(b, "Vertical", 418, 108, 1, 286, 68, 73, 82)
     ui.make(b, "Divider", "HorizontalResizeImage_DefaultSeparatorMiddle", 21, 401, 836, 8)
     paw_build_minimums()
+    ui.fill(b, "NotePanel", 11, 496, W.default_width - 22, 52, 27, 29, 34)
+    ui.fill(b, "NoteAccent", 11, 496, 3, 52, 189, 145, 73)
+    ui.ad_panel(b)
     ui.label(b, "Progress", 207, 111, 156, "", ui.ink, ui.font, "rightcenter")
     ui.image(b, "Privacy", 370, 111, 25)
     local function privacy_hint()
@@ -973,14 +1015,15 @@ function W.BuildRecruit()
     ui.link(
         b,
         "Update",
-        636,
-        502,
-        110,
+        675,
+        498,
+        92,
         "Update",
         W.OnUpdateNote,
-        "Update your open party's /partynote with the roles you need."
+        "Update your open party's /partynote with the roles you need.",
+        ui.small
     )
-    ui.link(b, "Clear", 750, 502, 100, "Clear", W.OnClearNote, "Clear /partynote for your party.")
+    ui.link(b, "Clear", 771, 498, 78, "Clear", W.OnClearNote, "Clear /partynote for your party.", ui.small)
     ui.link(b, "List", 342, W.footer_y + 18, 195, "List in Finder", paw_list, function()
         local status = PartyAd.finder.status()
         if status.proposal then

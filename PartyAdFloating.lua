@@ -275,7 +275,27 @@ local function paw_stop()
     W.Show()
 end
 
-local mini_group, privacy_hint, missing_hint
+local mini_group, privacy_hint, missing_hint, mini_event
+-- Compact only needs membership changes while the LFG action is visible.
+function W.OnCompactChannels()
+    local available = PartyAd.is_in_lfg_channel()
+    ui.action(m .. "Advertise", "Advertise in LFG", not available and PartyAd.LFG_CHANNEL_REQUIRED_NOTE)
+    return available
+end
+local function paw_compact_channels(on)
+    local event = on and SystemData.Events.CHANNEL_NAMES_UPDATED or nil
+    if mini_event == event then return end
+    if mini_event then UnregisterEventHandler(mini_event, "PartyAdWindow.OnCompactChannels") end
+    mini_event = event
+    if event then
+        RegisterEventHandler(event, "PartyAdWindow.OnCompactChannels")
+        W.OnCompactChannels()
+    end
+end
+function W.OnCompactHidden()
+    paw_compact_channels(false)
+    W.CheckRecruitClose()
+end
 local function paw_mini()
     if mini_built then
         return
@@ -298,6 +318,13 @@ local function paw_mini()
     end)
     ui.build_tools(m)
     ui.fill(m, "ToolsLine", 18, 68, 442, 1, 68, 73, 82)
+    ui.link(m, "Advertise", 298, 72, 160, "Advertise in LFG", function()
+        if W.CompactShowing() and W.CanCompact() and PartyAd.finder.status().mode ~= "seeking" then
+            if not PartyAd.advertise_lfg(nil, true) then W.OnCompactChannels() end
+        end
+    end, function()
+        return { "Post once in LFG", W.PlainChat(PartyAd.build_advertise_text()), colors = { ui.gold, ui.ink } }
+    end, ui.small)
     ui.link(m, "Less", 270, 30, 43, "-5m", function()
         W.AdjustTime(-5)
     end, "Remove 5 minutes.")
@@ -323,8 +350,10 @@ local function paw_mini()
     mini_built = true
 end
 
-local function paw_refresh_mini_tools()
-    local show = ui.refresh_tools(m)
+local function paw_refresh_mini_tools(group)
+    local show = ui.refresh_tools(m) or group
+    ui.show(m .. "Advertise", group)
+    paw_compact_channels(group)
     if show == mini_tools then
         return
     end
@@ -371,7 +400,7 @@ local function paw_mini_refresh(time_only)
             WindowSetShowing(m, false)
             return
         end
-        paw_refresh_mini_tools()
+        paw_refresh_mini_tools(group)
         ui.show(m .. "Less", not manual)
         ui.show(m .. "More", not manual)
         ui.show(m .. "Timer", group and not manual)
@@ -630,6 +659,7 @@ function W.InitializeFinderUi()
 end
 
 function W.ShutdownFinder()
+    paw_compact_channels(false)
     if not ready then
         return
     end

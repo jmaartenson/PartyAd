@@ -65,6 +65,9 @@ function M.get(key, edit)
 end
 
 function M.apply(needs)
+    if PartyAd.saved.leader_experience then
+        needs.experience = PartyAd.saved.leader_experience[PartyAd.get_purpose_mode()]
+    end
     local saved = PartyAd.saved.minimums
     local entry = next(saved) and saved[PartyAd.get_purpose_mode()]
     if entry then

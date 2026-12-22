@@ -1,7 +1,7 @@
 PartyAd = PartyAd or {}
 
 -- Core constants shared across runtime logic and UI.
-PartyAd.VERSION = "0.3.4"
+PartyAd.VERSION = "0.3.5"
 PartyAd.ROLE_TANK = "tank"
 PartyAd.ROLE_HEALER = "healer"
 PartyAd.ROLE_DPS = "dps"
@@ -3239,6 +3239,10 @@ function PartyAd.career_icon_id(line)
     return tag and tonumber(tag:match("%d+"))
 end
 
+function PartyAd.lfg_role_icon(role)
+    return PA_LFG_ROLE_ICON_BY_ROLE[role]
+end
+
 local function pa_lookup_career_icon_by_name(career_name)
     local key = pa_normalize_career_name(career_name)
     if key == "" then
@@ -5111,6 +5115,14 @@ function PartyAd.is_party_leader()
     return GameData and GameData.Player and GameData.Player.isGroupLeader == true
 end
 
+-- A solo roster can still look active. Require confirmed public visibility
+-- before offering manual note actions in Recruit.
+function PartyAd.note_action_reason()
+    if IsWarBandActive and IsWarBandActive() then return "Party notes are unavailable in a warband." end
+    if pa_get_party_is_public_state() ~= true then return "Requires an open party." end
+    if not PartyAd.is_party_leader() then return "Only the party leader can change the note." end
+end
+
 function PartyAd.is_party_active()
     if PartyUtils and type(PartyUtils.IsPartyActive) == "function" then
         local ok, active = pcall(PartyUtils.IsPartyActive)
@@ -5157,7 +5169,9 @@ end
 function PartyAd.build_partynote_text(missing)
     local base = PartyAd.get_purpose(true)
     local suffix
-    if missing.spots == 0 or missing.total == 0 then
+    if missing.experience then
+        suffix = PartyAd.experience.note_suffix(base, missing)
+    elseif missing.spots == 0 or missing.total == 0 then
         suffix = " - Full!"
     else
         local minimum = PartyAd.minimums and PartyAd.minimums.text(missing) or ""
@@ -5253,6 +5267,7 @@ function PartyAd.build_advertise_text(missing)
         local detail = (spots and " - " or " needs ") .. PartyAd.format_need_text(missing)
         if progress ~= "" then detail = detail .. " " .. progress end
         if minimum ~= "" then detail = detail .. " - " .. minimum end
+        if missing.experience then detail = detail .. " - " .. PartyAd.experience.wanted[missing.experience] end
         local prefix = spots and "LFM " or ""
         local budget = 220 - #suffix
         base = pa_truncate(base, math.max(0, budget - #prefix - #detail))
@@ -5263,15 +5278,16 @@ function PartyAd.build_advertise_text(missing)
 end
 
 -- Sends to the player's current LFG slot; never guesses a number.
-function PartyAd.advertise_lfg()
+function PartyAd.advertise_lfg(solo_text, compact)
+    if solo_text or compact then PartyAd.invalidate_chat_channels() end
     local channel = pa_chat_channels.get(pa_chat_channels.lfg_key)
     if not channel then
-        PartyAd.print("Not in the LFG channel; type /channeljoin LFG.")
+        if not solo_text and not compact then PartyAd.print("Not in the LFG channel; type /channeljoin LFG.") end
         return false
     end
-    local text = PartyAd.build_advertise_text()
+    local text = solo_text or PartyAd.build_advertise_text()
     local slot = "/" .. tostring(channel.number)
-    PartyAd.send_chat_command(slot .. " " .. text)
+    if not PartyAd.send_chat_command(slot .. " " .. text) then return false end
     PartyAd.print("Advertised in LFG (" .. slot .. ").")
     return true
 end
