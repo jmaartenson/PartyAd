@@ -137,7 +137,7 @@ function C.list_members()
     end
     local ok, slot, filter, player = pcall(C.member_slot, true)
     if not ok or not slot then
-        PartyAd.print("Can't verify the Finder channel. Try again.")
+        if channel.state ~= "lost" then PartyAd.print("Can't verify the Finder channel. Try again.") end
         return
     end
     if not filter then
@@ -168,7 +168,7 @@ function C.tick_members(now, busy)
                 if manual then
                     pa_print_members(q)
                 end
-            elseif manual then
+            elseif manual and channel.state ~= "lost" then
                 PartyAd.print("Couldn't read the Finder roster. Try again.")
             end
         elseif now >= q.deadline then

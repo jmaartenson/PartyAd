@@ -731,20 +731,7 @@ local function paw_build_groups()
             if not row then
                 return
             end
-            if view.players then
-                return ui.row_info(row)
-            end
-            local minimum = PartyAd.minimums.text(row.needs)
-            return ui.row_info(row)
-                .. "\n"
-                .. ui.activity(row.activity)
-                .. "  /  "
-                .. (
-                    row.size == 6 and "Full. Check back if a spot opens."
-                    or row.openings == 0 and "The leader isn't asking for any roles."
-                    or "Needs " .. ui.needs(row.needs)
-                )
-                .. (minimum ~= "" and "\n" .. minimum or "")
+            return ui.row_info(row, false, not view.players)
         end)
         ui.bind(slot .. "Age", nil, "Time since the last Finder update. Listings refresh automatically.")
         ui.link(slot, "Action", 321, 13, 95, "Whisper", function()
@@ -861,7 +848,8 @@ function W.OpenFinder()
         end
         local function hint()
             local item = PartyAd.finder.activities()[index]
-            return item and activity_hints[item.key]
+            local description = item and activity_hints[item.key]
+            if description then return { item.text, description, colors = { ui.gold, ui.ink } } end
         end
         ui.bind(box, toggle, hint)
         ui.bind(ui.label(f, key .. "Name", 60, y + 1, 208), toggle, hint, true, box)

@@ -287,7 +287,7 @@ local function paw_discovered_rows()
             if paw_whisper_only(row) then
                 return "Whisper this player."
             end
-            return "Send a party invite. Right-click to whisper."
+            return "Send a party invite.\nRight-click to whisper."
         end)
         WindowRegisterCoreEventHandler(link, "OnRButtonDown", "PartyAdWindow.OnInviteWhisperDown")
         WindowRegisterCoreEventHandler(link, "OnRButtonUp", "PartyAdWindow.OnInviteWhisper")

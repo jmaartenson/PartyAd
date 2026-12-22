@@ -221,12 +221,15 @@ function W.DrawSettings()
     ui.show(a .. "Bell", not mute)
     ui.action(a .. "SoundTest", "Test", mute, s.sound)
     ui.text(a .. "SoundTitle", "Match sound", off and ui.dim or ui.gold)
-    ui.text(
-        f .. "SetupNotice",
-        off and (live and "Saving will stop your listing." or "Party notes and LFG ads still work.")
-            or "Switching tabs discards unsaved changes.",
-        not s.enabled and live and ui.gold or ui.muted
-    )
+    local notice = "Switching tabs discards unsaved changes."
+    if off then
+        if s.saved_enabled and PartyAd.get_finder_channel_state().connected then
+            notice = live and "Save to stop listing and leave PartyAdFinder." or "Save to leave PartyAdFinder."
+        else
+            notice = live and "Saving will stop your listing." or "Party notes and LFG ads still work."
+        end
+    end
+    ui.text(f .. "SetupNotice", notice, off and s.saved_enabled and ui.gold or ui.muted)
 end
 
 -- Create the shared settings controls once.
@@ -342,6 +345,6 @@ function W.BuildSettings()
         397,
         "Enable Finder",
         toggle("enabled"),
-        "Enables PartyAd's Finder using one custom chat channel."
+        "Finder uses the PartyAdFinder custom chat channel.\nTurn it off and save to leave the channel."
     )
 end

@@ -31,3 +31,9 @@ The movable **Compact view** works whether you're [looking for a group](https://
 ## Custom chat channel
 
 PartyAd uses RoR's [custom chat channels](https://wiki.returnofreckoning.com/Chat_Channels) for Finder.
+
+If your channel list is full, hover over the icon for help. Finder retries when a spot opens.
+
+Right-click the icon to turn Finder on or off. You can also change **Enable Finder** in **Settings** and save.
+
+Turning Finder off ends your listing and leaves PartyAdFinder. Leaving the channel yourself also turns Finder off. Party notes and LFG ads still work.

@@ -112,6 +112,14 @@ local function paw_lock_launcher()
     paw_toggle_lock(l)
 end
 
+local function paw_enable_finder()
+    PartyAd.finder.set_enabled(true)
+end
+
+local function paw_disable_finder()
+    PartyAd.finder.set_enabled(false)
+end
+
 function W.OnLauncherMenu()
     local menu = EA_Window_ContextMenu
     if
@@ -124,7 +132,11 @@ function W.OnLauncherMenu()
         return
     end
     W.HideWidgetTip()
+    PartyAd.finder_channel.check_membership()
+    local on = PartyAd.saved.use_finder
+    local disable = PartyAd.finder.status().mode == "idle" and "Disable Finder" or "Disable Finder and delist"
     menu.CreateContextMenu(l)
+    menu.AddMenuItem(ui.wide(on and disable or "Enable Finder"), on and paw_disable_finder or paw_enable_finder, false, true)
     menu.AddMenuItem(
         ui.wide("List Finder members"),
         PartyAd.finder_channel.list_members,
@@ -181,22 +193,23 @@ function W.OnFloatingOver()
     local name = SystemData.ActiveWindow.name
     local s = PartyAd.finder.status()
     if name == m then
-        W.ShowWidgetTip(m, s.mode == "seeking" and "Open Find a group." or "Open Recruit players.")
+        W.ShowWidgetTip(m, s.mode == "seeking" and "Open Find a group." or "Open Recruit players.", nil, ui.blue)
         return
     end
-    local lines = {}
+    local lines = { colors = {} }
+    local channel = PartyAd.get_finder_channel_state()
     if s.mode ~= "idle" then
         local state = s.mode == "seeking" and "Looking for a group" or s.paused and "Not recruiting" or "Recruiting"
         if not s.confirmed then
             state = s.pending and "Listing..." or "Listing unconfirmed"
         end
-        lines[#lines + 1] = state .. "  /  " .. W.TimeLabel(s) .. " left"
+        ui.tip_line(lines, state .. "  /  " .. W.TimeLabel(s) .. " left", ui.gold)
     end
     if s.mode == "leading" then
         local role = PartyAd.get_party_self_role()
         local letter = PartyAd.finder.protocol.letter[role == "auto" and PartyAd.get_detected_self_role() or role]
         if ui.roles[letter] then
-            lines[#lines + 1] = "Your role  /  " .. ui.roles[letter]
+            ui.tip_line(lines, "Your role  /  " .. ui.roles[letter], ui.role_color(letter))
         end
         lines[#lines + 1] = ui.activity(s.activity) .. "  /  " .. (s.size or 1) .. "/6"
         if s.full then
@@ -204,21 +217,37 @@ function W.OnFloatingOver()
         end
     elseif s.mode == "seeking" then
         local roles = PartyAd.saved.finder_roles
-        lines[#lines + 1] = #roles > 1 and ui.role_hint(roles, true) or ui.role_text(roles)
+        ui.tip_line(lines, #roles > 1 and ui.role_hint(roles, true) or ui.role_text(roles), ui.role_color(roles:sub(1, 1)))
         for _, label in ipairs(paw_choices()) do
             lines[#lines + 1] = label
         end
     else
-        lines[#lines + 1] = PartyAd.recruit_state and PartyAd.get_purpose()
-            or ui.connection()
-            or "Click to open or close the window."
+        if PartyAd.recruit_state then
+            ui.tip_line(lines, PartyAd.get_purpose(true), ui.gold)
+        end
+        if channel.state == "waiting" then
+            local help = PartyAd.finder_channel.full_help()
+            if help then
+                for i, line in ipairs(help) do
+                    local color = i == 1 and ui.gold or line:find("/channel", 1, true) and ui.blue or ui.ink
+                    ui.tip_line(lines, W.PlainChat(line), color)
+                end
+            else
+                ui.tip_line(lines, ui.connection(), ui.gold)
+            end
+        elseif channel.state == "failed" then
+            ui.tip_line(lines, ui.connection(), ui.red)
+            ui.tip_line(lines, "Type /partyad finder retry to reconnect.", ui.blue)
+        elseif not PartyAd.recruit_state then
+            ui.tip_line(lines, ui.connection() or "Click to open or close the window.", ui.gold)
+        end
     end
     if PartyAd.recruit_state == "paused" then
-        lines[#lines + 1] = "Note updates and auto-invites are paused."
+        ui.tip_line(lines, "Note updates and auto-invites are paused.", ui.gold)
     end
-    lines[#lines + 1] = PartyAd.saved[locks[l]] and "Right-click for members or to unlock."
-        or "Drag to move. Right-click for members or to lock."
-    W.ShowWidgetTip(name, table.concat(lines, "\n"))
+    ui.tip_line(lines, PartyAd.saved[locks[l]] and "Right-click for Finder options or to unlock."
+        or "Drag to move. Right-click for Finder options.", ui.muted)
+    W.ShowWidgetTip(name, lines)
 end
 
 -- Compact view represents a live listing or an explicit recruiting session.

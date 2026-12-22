@@ -10,6 +10,7 @@ local KEY = string.lower(NAME)
 local JOIN = "/channeljoin " .. NAME
 local LEAVE = "/channelleave " .. NAME
 local TIMEOUT = 10
+local LOGIN_NOTICE_DELAY, ENABLE_NOTICE_DELAY = 20, 2
 -- WAR-64 sends untagged membership notices for all custom channels on
 -- Chat filter 6. This is separate from the numbered channels (57 to 65).
 local CHANNEL_NOTICE_FILTER = 6
@@ -24,15 +25,15 @@ local current = {
 }
 local ready, loading, enabled = false, false, false
 local character, request, bound, recovering, timeout, delay, final_end
+local full_channels, full_lines, warned_full, notice_delay
 local errors = {
     channels = "Waiting for chat channels.",
     display = "Chat filtering unavailable. Check your chat tabs.",
-    full = "No free chat slot. Check /channellist.",
+    full = "Your custom channel list is full. See /channellist.",
     refused = "The server declined the Finder channel request.",
     timeout = "Couldn't confirm Finder membership. Retry to reconnect.",
     release = "Finder stopped. Check /channellist before leaving PartyAdFinder.",
-    manual = "Finder off. Leave with /channelleave PartyAdFinder.",
-    lost = "Finder channel lost. Turn Finder on to reconnect.",
+    lost = "You're no longer in PartyAdFinder. Finder is off.",
     unavailable = "Finder chat is unavailable.",
 }
 
@@ -105,6 +106,48 @@ local function pa_scan()
         end
     end
     return number, filter, free or false, list
+end
+
+-- Only show optional channels. Use the same verified snapshot for the
+-- warning and the icon. The highest eligible slot supplies the example.
+local protected = { region = true, ["region-rvr"] = true, general = true, trade = true, lfg = true }
+local function pa_channel_label(name, key, filter)
+    if key == "command" then return name .. " (Pigeon)" end
+    -- Intercom uses generated names. Match its attached channel, never a
+    -- suffix, a remembered channel or the slot used by Guard packets.
+    local link = type(Enemy) == "table" and Enemy.intercom
+    if type(link) == "table" and link.isReady and not link.group and link.channelId == filter then
+        local active = pa_text(link.name)
+        if active and active:lower() == key then return name .. " (Enemy)" end
+    end
+    return name
+end
+
+local function pa_command_text(command)
+    return '<LINK data="0" color="140,190,255" text="' .. command .. '">'
+end
+
+function C.full_help()
+    if not full_channels then return full_lines end
+    local lines = { "Finder can't connect. Your custom channel list is full." }
+    local example
+    for n = 3, 9 do
+        local filter = SystemData.ChatLogFilters["CHANNEL_" .. n]
+        local info = full_channels[filter]
+        local name = info and pa_text(info.name)
+        local key = name and name:lower()
+        if key and not protected[key] and not name:find('[%c<>"]') then
+            lines[#lines + 1] = '<LINK data="0" color="249,200,112" text="[' .. n .. ']"> ' .. pa_channel_label(name, key, filter)
+            example = "/channelleave " .. name
+        end
+    end
+    lines[#lines + 1] = "Type " .. pa_command_text("/channellist") .. " to see all your channels."
+    if example then
+        lines[#lines + 1] = "Leave a channel you don't use, e.g. " .. pa_command_text(example)
+    end
+    lines[#lines + 1] = "Finder will retry automatically."
+    full_lines, full_channels = lines, nil
+    return lines
 end
 
 -- The stock chat window may save a display's current filters during a reload.
@@ -187,9 +230,8 @@ function C.member_slot(manual)
     if not general and not manual then
         return
     end
-    local number, filter = pa_scan()
-    if number and number == current.number and filter == current.filter then
-        return number, general, character
+    if C.check_membership() then
+        return current.number, general, character
     end
 end
 
@@ -317,7 +359,10 @@ end
 
 local function pa_set(state, reason, number, filter)
     local connected = state == "listening"
-    local pending = state == "connecting" or state == "checking" or state == "joining" or state == "leaving"
+    if connected or not enabled then warned_full = nil end
+    if state ~= "waiting" then full_channels, full_lines = nil, nil end
+    local notify = state == "waiting" and not warned_full and PartyAd.saved.finder_chat ~= "off"
+    local pending = notify or state == "connecting" or state == "checking" or state == "joining" or state == "leaving"
     local needs_slot = enabled and (state == "connecting" or state == "joining" or state == "waiting")
     local owned = character ~= nil and PartyAd.saved.finder_channel_owner == character
     local track_loading = (connected or pending) and pa_event("LOADING_END") ~= nil
@@ -328,7 +373,12 @@ local function pa_set(state, reason, number, filter)
     if not track_loading then
         loading = false
     end
-    if pending then
+    if notify then
+        -- Wait out login chatter without spending the next join's timeout.
+        -- Repeated channel updates refresh the list but keep the deadline.
+        timeout = nil
+        delay = current.state == state and delay or notice_delay
+    elseif pending then
         timeout = timeout or TIMEOUT
         -- A names event can be a synchronous reply to Enemy's leave. Waiting
         -- lets the previous owner finish restoring tabs and frees the chat frame.
@@ -368,14 +418,19 @@ end
 
 local function pa_manual_leave()
     pa_restore(false)
+    local was_enabled = PartyAd.saved.use_finder
     PartyAd.saved.finder_channel_owner = nil
     PartyAd.saved.use_finder = false
     enabled, bound, request, recovering = false, nil, nil, nil
-    pa_set("lost", errors.lost)
+    if was_enabled then
+        pa_set("lost", errors.lost)
+    else
+        pa_set("off")
+    end
 end
 
--- Never claim a pre-existing channel. Disable waits for an in-flight join and
--- leaves only after confirming the character and the exact channel name.
+-- Disable leaves even a pre-existing Finder membership. Confirm the
+-- character and exact name again before sending any cleanup command.
 local function pa_reconcile(dispatch, expired, number, filter, free, channels)
     local saved = PartyAd.saved
     local player = pa_player()
@@ -437,15 +492,8 @@ local function pa_reconcile(dispatch, expired, number, filter, free, channels)
                 pa_set("leaving")
                 return
             end
-            if dispatch and number and not request and saved.finder_channel_owner ~= character then
-                -- A player-owned membership stays joined. Give the last echo
-                -- one transport tick, then return the tab to the player.
-                pa_restore(false)
-                pa_set("off", errors.manual)
-                return
-            end
             pa_set("leaving")
-            if not request and dispatch and number and saved.finder_channel_owner == character then
+            if not request and dispatch and number then
                 request = "leave"
                 if not PartyAd.send_chat_command(LEAVE, true) then
                     request = nil
@@ -474,6 +522,13 @@ local function pa_reconcile(dispatch, expired, number, filter, free, channels)
         saved.finder_channel_owner = nil
         pa_restore(false)
         if not free then
+            full_channels, full_lines = channels, nil
+            if dispatch and current.state == "waiting" and not warned_full then
+                warned_full = true
+                if saved.finder_chat ~= "off" then
+                    for _, line in ipairs(C.full_help()) do PartyAd.print(line) end
+                end
+            end
             pa_set("waiting", errors.full)
         elseif free ~= 9 and not pa_tabs() then
             pa_set(expired and "failed" or "checking", errors.display)
@@ -493,9 +548,22 @@ local function pa_reconcile(dispatch, expired, number, filter, free, channels)
     end
 end
 
+-- Catch a missed names event at an explicit UI or roster request. Only
+-- an unchanged route is safe for the request that prompted the check.
+function C.check_membership()
+    if loading or not (current.connected or current.state == "waiting") then return false end
+    local number, filter, free, channels = pa_scan()
+    if number and filter == current.filter and number == current.number and character == pa_player() then
+        return true
+    end
+    pa_reconcile(false, false, number, filter, free, channels)
+    return false
+end
+
 -- Public lifecycle. Reading names is a local client call, never a server query.
 function C.start()
     final_end = nil
+    notice_delay = ready and ENABLE_NOTICE_DELAY or LOGIN_NOTICE_DELAY
     ready = true
     enabled = PartyAd.saved.use_finder == true
     character = pa_player()
@@ -527,15 +595,15 @@ function C.retry()
     return true
 end
 
-function C.stop(sent_end, deferred_end)
+function C.stop(deferred_end)
     final_end = deferred_end
-    local manually_joined = bound and not current.owned
+    local joined = bound or (enabled and not request and pa_scan() ~= nil)
     enabled, bound, recovering = false, nil, nil
     if
         request
         or final_end
         or (character and PartyAd.saved.finder_channel_owner == character)
-        or (manually_joined and sent_end and PartyAd.saved.finder_chat_filters)
+        or joined
     then
         if not pa_supported() then
             request = nil
@@ -547,7 +615,7 @@ function C.stop(sent_end, deferred_end)
         pa_set("leaving")
     else
         pa_restore(false)
-        pa_set("off", manually_joined and errors.manual or nil)
+        pa_set("off")
     end
 end
 
@@ -593,11 +661,12 @@ function C.tick(elapsed)
         return
     end
     local dt = tonumber(elapsed) or (SystemData.UpdateProcessed and SystemData.UpdateProcessed.Time) or 0
-    timeout, delay = timeout - dt, delay - dt
-    if delay > 0 and timeout > 0 then
+    delay = delay - dt
+    if timeout then timeout = timeout - dt end
+    if delay > 0 and (not timeout or timeout > 0) then
         return
     end
-    pa_reconcile(true, timeout <= 0, pa_scan())
+    pa_reconcile(true, timeout and timeout <= 0, pa_scan())
 end
 
 function PartyAd.OnFinderChannelUpdate(elapsed)
@@ -645,9 +714,9 @@ function PartyAd.OnFinderChatArrived()
         if request == "join" then
             if text:find("full channel list", 1, true) or text:find("maximum custom channels", 1, true) then
                 request = nil
-                local _, _, free = pa_scan()
-                if free == false then
-                    pa_set("waiting", errors.full)
+                local number, filter, free, channels = pa_scan()
+                if number or free == false then
+                    pa_reconcile(false, false, number, filter, free, channels)
                 else
                     pa_set("failed", errors.refused)
                 end

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.4] - 2026-12-22
+
+- Right-click the PartyAd icon to turn Finder on or off. Changes show up in chat.
+- Turning Finder off now leaves `PartyAdFinder`. Leaving the channel yourself turns Finder off.
+- If your channel list is full, check chat or hover over the icon to see how to free a spot.
+- Color-coded roles, minimums and actions in tooltips.
+
 ## [0.3.3] - 2026-12-21
 
 - Added Mayhem Farm and Ruin Farm to Finder.

@@ -340,7 +340,9 @@ function F.set_visible(on)
         return
     end
     visible = on
-    if not on then
+    if on then
+        PartyAd.finder_channel.check_membership()
+    else
         PartyAd.finder_channel.reset_members(true)
     end
     if on and not roster_due then
@@ -512,6 +514,8 @@ function F.connection_changed()
         withdraw = nil
         if session then
             pa_finish(channel.reason or "Finder disconnected.", false)
+        elseif channel.state == "lost" then
+            pa_notice(channel.reason, true)
         end
         D.clear()
     end
@@ -544,19 +548,21 @@ function F.set_enabled(enabled)
     s.use_finder = enabled == true
     if s.use_finder then
         PartyAd.finder_channel.start()
+        pa_notice("Finder enabled.", true)
     else
-        F.stop()
-        local sent_end, deferred_end
+        local listed = session ~= nil
+        pa_finish(listed and "Finder disabled. Your listing has ended." or nil, true)
+        local deferred_end
         if withdraw then
             local body = withdraw.body
-            local sent, reason = PartyAd.finder_channel.send(body)
-            sent_end = sent
+            local _, reason = PartyAd.finder_channel.send(body)
             if reason == "Chat busy." then
                 deferred_end = body
             end
             withdraw = nil
         end
-        PartyAd.finder_channel.stop(sent_end, deferred_end)
+        PartyAd.finder_channel.stop(deferred_end)
+        if not listed then pa_notice("Finder disabled.", true) end
     end
     return true
 end

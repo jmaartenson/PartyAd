@@ -32,19 +32,19 @@ local PAW_UI_TOOLTIPS = {
     AutoNoteLabel = PAW_AUTO_NOTE_TOOLTIP,
     AutoInviteButton = PAW_AUTO_INVITE_TOOLTIP,
     AutoInviteLabel = PAW_AUTO_INVITE_TOOLTIP,
-    AutoInviteStatusLabel = "Stays on across tabs and Compact view. Pausing or closing both views restores Auto Inviter's settings.",
+    AutoInviteStatusLabel = "Stays on across tabs and Compact view.\nPausing or closing both views restores Auto Inviter's settings.",
     AutoInviteModeComboBox = "Known players are friends, guildmates and alliance members.",
     AutoInviteKeyEditBox = "Enter the word players whisper for an invite.",
-    PurposePresetLabel = "Choose a purpose for the group. Use Custom... for your own text.",
-    PurposePresetComboBox = "Choose a purpose for the group. Use Custom... for your own text.",
-    PurposeLabel = "Type what you're recruiting for. This goes in your party note and LFG ad.",
-    PurposeEditBox = "Type what you're recruiting for. This goes in your party note and LFG ad.",
+    PurposePresetLabel = "Choose a purpose for the group.\nUse Custom... for your own text.",
+    PurposePresetComboBox = "Choose a purpose for the group.\nUse Custom... for your own text.",
+    PurposeLabel = "Type what you're recruiting for.\nThis goes in your party note and LFG ad.",
+    PurposeEditBox = "Type what you're recruiting for.\nThis goes in your party note and LFG ad.",
     UseSpecCheckButton = "Healers specced for damage count as DPS.",
     UseSpecCheckLabel = "Healers specced for damage count as DPS.",
-    UseDetectedNeedsButton = "PartyAd detects which roles you still need. Turn this off to update the numbers yourself.",
-    UseDetectedNeedsLabel = "PartyAd detects which roles you still need. Turn this off to update the numbers yourself.",
-    SelfRoleLabel = "Override your own role. Auto detects it for you.",
-    SelfRoleComboBox = "Override your own role. Auto detects it for you.",
+    UseDetectedNeedsButton = "PartyAd detects which roles you still need.\nTurn this off to update the numbers yourself.",
+    UseDetectedNeedsLabel = "PartyAd detects which roles you still need.\nTurn this off to update the numbers yourself.",
+    SelfRoleLabel = "Override your own role.\nAuto detects it for you.",
+    SelfRoleComboBox = "Override your own role.\nAuto detects it for you.",
     AdvertiseButton = "Send one copy of this ad to public LFG.",
 }
 
@@ -158,15 +158,45 @@ local function paw_tooltip_anchor(row)
     return tip_anchor
 end
 
-local function paw_show_text_tooltip(anchor_window, text, row)
+-- Tooltip labels render chat tags literally. Color native rows only on hover.
+local function paw_tip_value(text)
+    if text:find("<", 1, true) then
+        text = paw_strip_non_icon_label_markup(text):gsub("<icon%d+>", "")
+    end
+    return paw_to_wstring(text)
+end
+
+local function paw_tip_line(index, text, color)
+    Tooltips.SetTooltipText(index, 1, paw_tip_value(text))
+    Tooltips.SetTooltipColor(index, 1, color[1], color[2], color[3])
+end
+
+local function paw_show_text_tooltip(anchor_window, text, row, single_color, detail_color)
     if not (Tooltips and type(Tooltips.CreateTextOnlyTooltip) == "function" and type(Tooltips.SetTooltipText) == "function") then
         return
     end
 
     Tooltips.CreateTextOnlyTooltip(anchor_window)
-    Tooltips.SetTooltipText(1, 1, paw_to_wstring(text))
-    if type(Tooltips.SetTooltipColorDef) == "function" and Tooltips.COLOR_BODY then
-        Tooltips.SetTooltipColorDef(1, 1, Tooltips.COLOR_BODY)
+    local ui = PartyAdWindow.ui
+    local rows = type(text) == "table"
+    local limit = Tooltips.NUM_ROWS or 17
+    if not ui or type(Tooltips.SetTooltipColor) ~= "function" or (rows and #text or 2) > limit then
+        Tooltips.SetTooltipText(1, 1, paw_tip_value(rows and table.concat(text, "\n") or text))
+        if type(Tooltips.SetTooltipColorDef) == "function" and Tooltips.COLOR_BODY then
+            Tooltips.SetTooltipColorDef(1, 1, Tooltips.COLOR_BODY)
+        end
+    elseif rows then
+        for i, line in ipairs(text) do
+            paw_tip_line(i, line, text.colors[i] or ui.ink)
+        end
+    else
+        local split = text:find("\n", 1, true)
+        if split and split > 1 then
+            paw_tip_line(1, text:sub(1, split - 1), ui.gold)
+            paw_tip_line(2, text:sub(split + 1), detail_color or ui.ink)
+        else
+            paw_tip_line(1, text, single_color or ui.gold)
+        end
     end
     if type(Tooltips.Finalize) == "function" then
         Tooltips.Finalize()
@@ -879,7 +909,9 @@ function PartyAdWindow.OnMouseOverUiTooltip()
 
     local tooltip_text = paw_get_ui_tooltip_text(anchor_window)
     if tooltip_text ~= "" then
-        paw_show_text_tooltip(anchor_window, tooltip_text)
+        local ui = PartyAdWindow.ui
+        local action = anchor_window == PartyAdWindow.name .. "AdvertiseButton"
+        paw_show_text_tooltip(anchor_window, tooltip_text, nil, ui and action and ui.blue, ui and ui.blue)
     end
 end
 
@@ -898,7 +930,8 @@ function PartyAdWindow.OnMouseOverPreviewNoteStatus()
         anchor_window = SystemData.ActiveWindow.name
     end
 
-    paw_show_text_tooltip(anchor_window, "Your party note does not match this preview. Click Update to replace it.")
+    local ui = PartyAdWindow.ui
+    paw_show_text_tooltip(anchor_window, "Your party note does not match this preview.\nClick Update to replace it.", nil, nil, ui and ui.blue)
 end
 
 function PartyAdWindow.OnMouseOverEndPreviewNoteStatus()
@@ -913,7 +946,7 @@ function PartyAdWindow.OnMouseOverLfgScanOption()
 
     local note = PartyAd.get_lfg_scan_channel_note()
     if note then
-        paw_show_text_tooltip(anchor_window, PAW_LFG_SCAN_TOOLTIP .. "\n" .. note)
+        paw_show_text_tooltip(anchor_window, PAW_LFG_SCAN_TOOLTIP .. "\n" .. note, nil, nil, PartyAdWindow.ui and PartyAdWindow.ui.blue)
         return
     end
     paw_show_text_tooltip(anchor_window, PAW_LFG_SCAN_TOOLTIP)
@@ -953,7 +986,7 @@ function PartyAdWindow.OnMouseOverLfgClearLabel()
             PAW_LFG_CLEAR_HOVER_COLOR.b
         )
     end
-    paw_show_text_tooltip(anchor_window, PAW_LFG_CLEAR_TOOLTIP)
+    paw_show_text_tooltip(anchor_window, PAW_LFG_CLEAR_TOOLTIP, nil, PartyAdWindow.ui and PartyAdWindow.ui.blue)
 end
 
 function PartyAdWindow.OnMouseOverEndLfgClearLabel()

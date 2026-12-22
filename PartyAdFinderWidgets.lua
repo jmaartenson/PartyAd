@@ -161,7 +161,14 @@ function ui.personal(group)
     end
 end
 
-function ui.row_info(row, discovered)
+-- Each native row carries its own color, independent of player-supplied text.
+function ui.tip_line(lines, text, color)
+    if not text or text == "" then return end
+    lines[#lines + 1] = text
+    lines.colors[#lines] = color
+end
+
+function ui.row_info(row, discovered, group)
     if not row then
         return ""
     end
@@ -176,43 +183,48 @@ function ui.row_info(row, discovered)
     if rr then
         details[#details + 1] = "RR " .. rr
     end
-    local text = table.concat(details, "  /  ")
-    -- Keep inferred roles distinct from the player's Finder choices.
-    if row.source == "LFG" and ui.roles[row.role] then
-        local role = ui.roles[row.role] .. " (from chat)"
-        text = #details == 1 and role or text .. "\n" .. role
-    elseif row.roles then
-        text = text .. "\n" .. ui.role_hint(row.roles, row.mine)
+    local lines = { colors = {} }
+    local inferred = row.source == "LFG" and ui.roles[row.role]
+    -- A chat-only name is already present in the captured message.
+    if #details > 1 or row.source ~= "LFG" or not row.candidate then
+        ui.tip_line(lines, table.concat(details, "  /  "), ui.gold)
     end
-    if row.selected then
+    -- Keep inferred roles distinct from the player's Finder choices.
+    if inferred then
+        ui.tip_line(lines, inferred .. " (from chat)", ui.role_color(row.role))
+    elseif row.roles then
+        ui.tip_line(lines, ui.role_hint(row.roles, row.mine), ui.role_color(row.roles:sub(1, 1)))
+    end
+    if group then
+        local need = row.size == 6 and "Full. Check back if a spot opens."
+            or row.openings == 0 and "The leader isn't asking for any roles."
+            or "Needs " .. ui.needs(row.needs)
+        ui.tip_line(lines, ui.activity(row.activity) .. "  /  " .. need, row.size == 6 and ui.muted or ui.ink)
+        ui.tip_line(lines, PartyAd.minimums.text(row.needs), ui.blue)
+    elseif row.selected then
         local label = discovered and not row.mine and "Finder: " or "Looking for "
-        text = text .. "\n" .. label .. ui.activities(row)
+        ui.tip_line(lines, label .. ui.activities(row), ui.ink)
     end
     if row.mine then
-        return text .. "\nYour listing  /  " .. W.TimeLabel(PartyAd.finder.status()) .. " left"
+        ui.tip_line(lines, "Your listing  /  " .. W.TimeLabel(PartyAd.finder.status()) .. " left", ui.muted)
+        return lines
     end
     if not discovered then
-        if row.source then
-            text = text .. "\n" .. row.source
-        end
+        local source = row.source
         local age = ui.age(row)
         if age ~= "" then
-            text = text .. "  /  Updated " .. age .. " ago"
+            source = (source and source .. "  /  " or "") .. "Updated " .. age .. " ago"
         end
+        ui.tip_line(lines, source, ui.muted)
         if row.stale then
-            text = text .. "\nThis listing may have expired. Wait for the next update."
+            ui.tip_line(lines, "This listing may have expired. Wait for the next update.", ui.red)
         end
     end
     if row.candidate then
-        local lines = W.CandidateHistory(row.candidate, discovered and 1 or nil)
-        if lines ~= "" then
-            if text == row.name then
-                return lines
-            end
-            text = text .. "\n" .. lines
-        end
+        ui.tip_line(lines, W.CandidateHistory(row.candidate, discovered and 1 or nil), #lines == 0 and ui.ink or ui.muted)
     end
-    return text
+    if #lines == 0 then return row.name end
+    return lines
 end
 
 -- Cache each label's most recent fit. Elide only display text. A UTF-8 client
@@ -289,7 +301,8 @@ function W.OnWidgetOver()
         hint = hint()
     end
     if hint and hint ~= "" then
-        W.ShowWidgetTip(name, hint, entry.row)
+        local color = entry.disabled_hint and ui.red or entry.click and ui.blue or ui.gold
+        W.ShowWidgetTip(name, hint, entry.row, color, entry.click and ui.blue or ui.ink)
     end
 end
 
@@ -689,7 +702,7 @@ function ui.header(parent, width)
     WindowAddAnchor(edge, "bottomright", parent .. "SettingsTab", "topleft", 0, -6)
     local members = ui.label(parent, "BodyMembers", 113, 6, 166, "", ui.muted, ui.small, "leftcenter")
     WindowSetLayer(members, Window.Layers.SECONDARY)
-    ui.bind(members, nil, "Finder users on your side, including you. Type /partyad who to see names.")
+    ui.bind(members, nil, { "Finder users on your side, including you.", "Type /partyad who to see names.", colors = { ui.gold, ui.blue } })
     ui.member_count(parent)
     ui.build_tools(parent)
     ui.fill(parent, "Band", 11, 37, width - 22, 53, 31, 35, 43)
