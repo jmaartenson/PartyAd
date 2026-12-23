@@ -912,8 +912,7 @@ function W.BuildRecruit()
     if state.built then
         return
     end
-    ui.fill(b, "Base", 7, 24, 864, W.default_height - 39, 14, 15, 19)
-    ui.make(b, "Edge", "FullResizeImage_DefaultFrame", 0, 25, 878, W.default_height - 25)
+    ui.full_frame(b)
     ui.header(b, W.default_width)
     ui.bind(b .. "Close", nil, ui.close_hint)
     ui.fill(b, "Vertical", 418, 108, 1, 286, 68, 73, 82)
@@ -946,9 +945,10 @@ function W.BuildRecruit()
         ui.image(b, role .. "RoleIcon", 35, y + 6, 24, style.icon)
         ui.label(b, role .. "Need", 338, y + 6, 60, "", ui.ink, ui.font, "center")
     end
-    -- Keep the switch beside the label. U+21C4 is the game's pair of opposing arrows.
+    -- Drawing the arrow glyph for the first time stalls the client on a font lookup.
     local label = b .. "CarryLabel"
-    local arrow = ui.label(b, "CarryArrow", 125, 302, 25, wstring.char(0x21C4), ui.gold, ui.heading, "center")
+    local arrow = ui.make(b, "CarryArrow", "ActionButtonGroup_Default_IconTemplate", 125, 302, 25, 26)
+    ui.set_icon(arrow, "PartyAd_Swap", 64, ui.gold)
     WindowClearAnchors(arrow)
     WindowAddAnchor(arrow, "topright", label, "topleft", 0, 2)
     local function fit_label()

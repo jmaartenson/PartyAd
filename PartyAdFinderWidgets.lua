@@ -1,8 +1,8 @@
 -- Reusable native controls for PartyAd. Allocate once on first use and
 -- cache presentation state so unchanged rows do not write to the client.
 local W = PartyAdWindow
-W.default_width, W.default_height = 878, 756
-W.footer_y = W.default_height - 129
+W.default_width, W.default_height = 878, 748
+W.footer_y = W.default_height - 56 - 55 - 10 -- body origin, footer, bottom margin
 local ui = {
     gold = { 249, 200, 112 },
     ink = { 238, 239, 243 },
@@ -285,7 +285,11 @@ function W.OnWidgetClick()
 end
 
 local function paw_color(name, c)
-    LabelSetTextColor(name, c[1], c[2], c[3])
+    if controls[name].icon then
+        WindowSetTintColor(name, c[1], c[2], c[3])
+    else
+        LabelSetTextColor(name, c[1], c[2], c[3])
+    end
 end
 
 local hot
@@ -443,6 +447,12 @@ function ui.fill(parent, key, x, y, w, h, r, g, b)
     return name
 end
 
+function ui.full_frame(parent)
+    -- Match the side insets so the background meets the bottom trim.
+    ui.fill(parent, "Base", 7, 24, W.default_width - 14, W.default_height - 24 - 7, 14, 15, 19)
+    ui.make(parent, "Edge", "FullResizeImage_DefaultFrame", 0, 25, W.default_width, W.default_height - 25)
+end
+
 -- Keep the public preview separate from the Finder actions in the footer.
 function ui.ad_panel(parent)
     local height = parent == W.name and 66 or 88
@@ -484,7 +494,7 @@ function ui.check(parent, key, x, y, w, text, fn, hint, color)
     controls[name].caption, controls[name].caption_color = label, color or ui.ink
 end
 
-function ui.set_icon(name, id, dim)
+function ui.set_icon(name, id, dim, color)
     local entry = paw_control(name)
     if entry.icon ~= id then
         local texture, x, y = id, 0, 0
@@ -494,6 +504,10 @@ function ui.set_icon(name, id, dim)
         DynamicImageSetTexture(name, texture, x, y)
         DynamicImageSetTextureDimensions(name, dim or 64, dim or 64)
         entry.icon = id
+    end
+    if color and entry.color ~= color then
+        entry.color = color
+        if hot ~= name then paw_color(name, color) end
     end
 end
 

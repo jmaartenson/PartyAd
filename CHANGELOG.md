@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.6] - 2026-12-23
+
+- UI fixes and CR15 presets for Sewers and Sacellum.
+
 ## [0.3.5] - 2026-12-22
 
 - Added LFG ads to **Find a group** and **Compact view**.

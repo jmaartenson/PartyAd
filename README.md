@@ -22,7 +22,7 @@ In [Recruit players](https://maartenson.net/partyad-0.3.0-recruit.png), choose a
 
 **Discovered** shows players listed in Finder and, if enabled, likely matches from LFG chat.
 
-Click the arrows beside **Carry** to switch to **Anything** when any role will do. If all six spots are taken, lower a role target first.
+Click the gold arrows beside **Carry** to switch to **Anything** when any role will do. Right-click the arrows to choose either option from a menu. If all six spots are taken, lower a role target first.
 
 Set a minimum career rank, ward or experience to show what you're looking for in Finder, your party note and LFG. You decide who to invite.
 

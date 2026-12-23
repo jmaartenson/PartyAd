@@ -2,6 +2,7 @@
     <Assets>
         <Texture name="PartyAd_Horn" file="Textures\PartyAdIcon.tga" />
         <Texture name="PartyAd_HornBadge" file="Textures\PartyAdBadge.tga" />
+        <Texture name="PartyAd_Swap" file="Textures\PartyAdSwap.tga" />
     </Assets>
     <Scripts>
         <Script file="PartyAdWindow.lua" />
@@ -104,7 +105,7 @@
         </Window>
 
         <Window name="PartyAdFinderWindow" inherits="EA_Window_Default" movable="true" layer="secondary" savesettings="false" handleinput="true">
-            <Size><AbsPoint x="878" y="756" /></Size>
+            <Size><AbsPoint x="878" y="748" /></Size>
             <Anchors><Anchor point="center" relativePoint="center" relativeTo="Root"><AbsPoint x="0" y="0" /></Anchor></Anchors>
             <EventHandlers>
                 <EventHandler event="OnHidden" function="PartyAdWindow.OnFinderHidden" />
@@ -236,7 +237,7 @@
         </Window>
 
         <Window name="PartyAdWindow" inherits="EA_Window_Default" movable="true" layer="secondary" savesettings="true" handleinput="true">
-            <Size><AbsPoint x="878" y="756" /></Size>
+            <Size><AbsPoint x="878" y="748" /></Size>
             <Anchors><Anchor point="center" relativePoint="center" relativeTo="Root"><AbsPoint x="0" y="0" /></Anchor></Anchors>
             <EventHandlers>
                 <EventHandler event="OnInitialize" function="PartyAdWindow.Initialize" />
@@ -255,7 +256,7 @@
 
                 <!-- Both tabs use the same content origin below the navigation. -->
                 <Window name="$parentBody" handleinput="false">
-                    <Size><AbsPoint x="878" y="700" /></Size>
+                    <Size><AbsPoint x="878" y="692" /></Size>
                     <Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="0" y="56" /></Anchor></Anchors>
                 </Window>
                 <!-- Purpose -->

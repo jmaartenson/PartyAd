@@ -845,8 +845,7 @@ function W.OpenFinder()
     if view.built then
         return
     end
-    ui.fill(f, "Base", 7, 24, W.default_width - 14, W.default_height - 39, 14, 15, 19)
-    ui.make(f, "Edge", "FullResizeImage_DefaultFrame", 0, 25, W.default_width, W.default_height - 25)
+    ui.full_frame(f)
     ui.make(f, "Title", "TitleBar_Default", 0, 0, W.default_width, 36)
     ui.text(f .. "TitleText", "PartyAd " .. PartyAd.VERSION, ui.gold)
     ui.bind(
