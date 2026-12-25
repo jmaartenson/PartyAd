@@ -10,8 +10,10 @@
         <Script file="PartyAdExperienceWindow.lua" />
         <Script file="PartyAdFinderWindow.lua" />
         <Script file="PartyAdSettings.lua" />
+        <Script file="PartyAdLfgMessage.lua" />
         <Script file="PartyAdRecruitWindow.lua" />
         <Script file="PartyAdFloating.lua" />
+        <Script file="PartyAdLobby.lua" />
     </Scripts>
 
     <Windows>
@@ -418,7 +420,7 @@
                 </Label>
                 <Label name="$parentPreviewNoteStatusLabel" inherits="EA_Label_DefaultText" font="font_default_text" textalign="left" wordwrap="false" handleinput="true">
                     <Size><AbsPoint x="162" y="22" /></Size>
-                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="186" y="499" /></Anchor></Anchors>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="$parentBody"><AbsPoint x="441" y="499" /></Anchor></Anchors>
                     <EventHandlers>
                         <EventHandler event="OnMouseOver" function="PartyAdWindow.OnMouseOverPreviewNoteStatus" />
                         <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndPreviewNoteStatus" />
@@ -445,6 +447,33 @@
                         <EventHandler event="OnMouseOverEnd" function="PartyAdWindow.OnMouseOverEndUiTooltip" />
                     </EventHandlers>
                 </Button>
+            </Windows>
+        </Window>
+
+        <Window name="PartyAdMessageWindow" inherits="EA_Window_Default" movable="true" layer="popup" savesettings="false" show="false">
+            <Size><AbsPoint x="560" y="142" /></Size>
+            <Anchors><Anchor point="topleft" relativePoint="topleft" relativeTo="PartyAdWindowBody"><AbsPoint x="159" y="238" /></Anchor></Anchors>
+            <EventHandlers>
+                <EventHandler event="OnKeyEscape" function="PartyAdWindow.CancelAdMessage" />
+                <EventHandler event="OnHidden" function="PartyAdWindow.CancelAdMessage" />
+            </EventHandlers>
+            <Windows>
+                <Window name="$parentTitleBar" inherits="EA_TitleBar_Default" />
+                <Window name="$parentBackground" inherits="EA_Window_DefaultBackgroundFrame">
+                    <Anchors>
+                        <Anchor point="topleft" relativePoint="topleft"><AbsPoint x="0" y="32" /></Anchor>
+                        <Anchor point="bottomright" relativePoint="bottomright" />
+                    </Anchors>
+                </Window>
+                <EditBox name="$parentBox" inherits="EA_EditBox_DefaultFrame" font="font_default_text" maxchars="256">
+                    <Size><AbsPoint x="520" y="31" /></Size>
+                    <Anchors><Anchor point="topleft" relativePoint="topleft"><AbsPoint x="20" y="47" /></Anchor></Anchors>
+                    <EventHandlers>
+                        <EventHandler event="OnTextChanged" function="PartyAdWindow.OnAdMessageChanged" />
+                        <EventHandler event="OnKeyEnter" function="PartyAdWindow.SaveAdMessage" />
+                        <EventHandler event="OnKeyEscape" function="PartyAdWindow.CancelAdMessage" />
+                    </EventHandlers>
+                </EditBox>
             </Windows>
         </Window>
 

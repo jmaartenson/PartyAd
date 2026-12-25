@@ -30,6 +30,11 @@ local activity_hints = {
 }
 
 -- Time and presentation.
+function ui.activity_hint(key)
+    local description = activity_hints[key]
+    if description then return { ui.activity(key), description, colors = { ui.gold, ui.ink } } end
+end
+
 function W.DurationLabel(minutes)
     if minutes < 60 then
         return minutes .. " min"
@@ -188,6 +193,27 @@ local function paw_change(role, index)
         end
     end
     paw_edit_choices(roles, choices)
+end
+
+-- A lobby choice adds to the shortlist. Reopening an existing choice
+-- must never uncheck it or replace an unapplied draft.
+function W.HasFinderDraft()
+    return W.ad_message_draft ~= nil
+        or W.FinderShowing() and (view.edit ~= nil or W.experience_draft ~= nil or W.settings_draft ~= nil)
+end
+
+function W.ShowFinderActivity(index)
+    local item = PartyAd.finder.activities()[index]
+    if not item or W.HasFinderDraft() then return end
+    W.ShowFinder()
+    if view.unavailable or PartyAd.finder.status().mode == "leading" then return end
+    view.players, view.lineup, view.scope, view.page = false, false, nil, 1
+    view.focus, view.confirm, view.plan = item.key, nil, nil
+    if PartyAd.saved.finder_activities[item.key] then
+        W.DrawFinder()
+    else
+        paw_change(nil, index)
+    end
 end
 
 local function paw_view(index)
@@ -720,7 +746,7 @@ function W.DrawFinder(time_only)
         elseif view.players then
             hint = "All activities. Hover a player for the full list."
         elseif idle then
-            hint = "Find Group lists you for the activities you ticked."
+            hint = valid and "Click 'List me in Finder' to show up as LFG." or "Choose a role and an activity."
         else
             hint = "You stay listed when you close this window."
         end
@@ -733,7 +759,7 @@ function W.DrawFinder(time_only)
             or (s.pending and "Waiting for Finder to confirm your listing.")
             or (not valid and "Choose at least one role and one activity.")
         )
-    local label = "Find Group"
+    local label = "List me in Finder"
     if leading then
         label = "View my party"
     elseif view.scope and idle and not PartyAd.saved.finder_activities[view.scope] then
@@ -915,8 +941,7 @@ function W.OpenFinder()
         end
         local function hint()
             local item = PartyAd.finder.activities()[index]
-            local description = item and activity_hints[item.key]
-            if description then return { item.text, description, colors = { ui.gold, ui.ink } } end
+            if item then return ui.activity_hint(item.key) end
         end
         ui.bind(box, toggle, hint)
         ui.bind(ui.label(f, key .. "Name", 60, y + 1, 208), toggle, hint, true, box)
@@ -936,7 +961,7 @@ function W.OpenFinder()
     ui.label(f, "AdPreview", 29, ad_y + 34, 570, "", ui.ink, ui.small, "left", 54)
     ui.button(f, "Advertise", 617, ad_y + 24, 233, "Advertise in LFG", paw_advertise, function()
         if PartyAd.finder.status().mode == "idle" then
-            return "Post once in LFG. Use Find Group to list in Finder."
+            return "Post once in LFG. To sign up, click 'List me in Finder'."
         end
         return "Post once in LFG."
     end)
@@ -960,7 +985,7 @@ function W.OpenFinder()
         end
         return ui.stop_hint()
     end)
-    ui.button(f, "Start", 617, W.footer_y + 8, 233, "Find Group", paw_primary, function()
+    ui.button(f, "Start", 617, W.footer_y + 8, 233, "List me in Finder", paw_primary, function()
         if W.settings_draft then
             return "Save pending changes."
         end

@@ -471,8 +471,8 @@ function ui.label(parent, key, x, y, w, text, color, font, align, h)
     return name
 end
 
-function ui.link(parent, key, x, y, w, text, fn, hint, font)
-    local name = ui.label(parent, key, x, y, w, text, ui.blue, font or ui.font, "center")
+function ui.link(parent, key, x, y, w, text, fn, hint, font, align)
+    local name = ui.label(parent, key, x, y, w, text, ui.blue, font or ui.font, align or "center")
     ui.bind(name, fn, hint, true)
     return name
 end

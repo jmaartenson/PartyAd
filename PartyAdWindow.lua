@@ -236,6 +236,9 @@ local function paw_get_ui_tooltip_text(window_name)
     if suffix == "AdvertiseButton" and not PartyAd.is_in_lfg_channel() then
         return PAW_UI_TOOLTIPS.AdvertiseButton .. "\n" .. PartyAd.LFG_CHANNEL_REQUIRED_NOTE
     end
+    if suffix == "AdvertiseButton" and PartyAdWindow.advertise_reason then
+        return PartyAdWindow.advertise_reason
+    end
     if PAW_UI_TOOLTIPS[suffix] then
         return PAW_UI_TOOLTIPS[suffix]
     end
@@ -684,7 +687,7 @@ function PartyAdWindow.RefreshChannelState()
     local can_advertise = PartyAd.is_in_lfg_channel()
     local can_scan = PartyAd.has_lfg_scan_channel()
     if type(ButtonSetDisabledFlag) == "function" then
-        ButtonSetDisabledFlag(name .. "AdvertiseButton", not can_advertise)
+        ButtonSetDisabledFlag(name .. "AdvertiseButton", not can_advertise or PartyAdWindow.advertise_reason ~= nil)
         ButtonSetDisabledFlag(name .. "ScanLfgButton", not can_scan)
     end
     if type(LabelSetTextColor) == "function" then
@@ -1001,6 +1004,18 @@ function PartyAdWindow.OnMouseOverEndLfgClearLabel()
     paw_clear_tooltip()
 end
 
+-- The popup repaints only this line when the player types.
+function PartyAdWindow.DrawAdPreview(ad, problem)
+    local text = problem or paw_strip_non_icon_label_markup(ad)
+    local name = PartyAdWindow.name .. "AdvertisePreviewTextLabel"
+    local ui = PartyAdWindow.ui
+    if ui then
+        ui.text(name, text, problem and ui.red or ui.ink)
+    else
+        LabelSetText(name, paw_to_wstring(text))
+    end
+end
+
 function PartyAdWindow.RefreshPreview(missing)
     if not PartyAd then
         return
@@ -1008,17 +1023,16 @@ function PartyAdWindow.RefreshPreview(missing)
 
     missing = missing or PartyAd.get_missing_counts()
     local partynote_preview_text = PartyAd.build_partynote_text(missing)
-    local advertise_preview_text = PartyAd.build_advertise_text(missing)
-    advertise_preview_text = paw_strip_non_icon_label_markup(advertise_preview_text)
+    local ad, problem, room = PartyAd.build_advertise_text(missing, PartyAdWindow.ad_message_draft)
 
     if PartyAdWindow.ui then
         local ui = PartyAdWindow.ui
         ui.text(PartyAdWindow.name .. "PreviewNoteTextLabel", partynote_preview_text, ui.ink)
-        ui.text(PartyAdWindow.name .. "AdvertisePreviewTextLabel", advertise_preview_text, ui.ink)
+        PartyAdWindow.RefreshAdMessage(problem, room)
     else
         LabelSetText(PartyAdWindow.name .. "PreviewNoteTextLabel", paw_to_wstring(partynote_preview_text))
-        LabelSetText(PartyAdWindow.name .. "AdvertisePreviewTextLabel", paw_to_wstring(advertise_preview_text))
     end
+    if not PartyAdWindow.ad_message_draft then PartyAdWindow.DrawAdPreview(ad, problem) end
     PartyAdWindow.RefreshPartynoteSyncHint(partynote_preview_text)
 end
 
@@ -1128,9 +1142,13 @@ function PartyAdWindow.OnSelChangedPurposePreset()
     if not item or not item.key then
         return
     end
+    PartyAdWindow.SelectPurpose(item.key)
+end
 
-    if PartyAd.finder and PartyAd.finder.propose_purpose and PartyAd.finder.propose_purpose(item.key) then return end
-    PartyAd.set_purpose_mode(item.key)
+-- The lobby and preset menu share the same live purpose confirmation.
+function PartyAdWindow.SelectPurpose(key)
+    if PartyAd.finder and PartyAd.finder.propose_purpose and PartyAd.finder.propose_purpose(key) then return end
+    PartyAd.set_purpose_mode(key)
     paw_settings_changed()
     PartyAdWindow.RefreshAll()
 end
@@ -1249,7 +1267,7 @@ end
 
 function PartyAdWindow.OnAdvertise()
     -- Disabled without LFG: the tooltip explains, so do nothing and print nothing.
-    if not PartyAd.is_in_lfg_channel() then
+    if PartyAdWindow.advertise_reason or not PartyAd.is_in_lfg_channel() then
         return
     end
     PartyAdWindow.SavePurposeFromUi()

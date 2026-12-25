@@ -6,6 +6,7 @@ local RENEW_MIN, RENEW_MAX = 25, 35
 local view = { mode = "idle", size = 1, remaining = 0, pending = false, confirmed = false, full = false }
 local session, withdraw, manual
 local visible, dirty, loading, started = false, false, false, false
+local lobby_visible = false
 local last_tick, next_match, plan_due, roster_due
 local registrations = {}
 local function pa_state()
@@ -318,6 +319,7 @@ function F.sync_clock()
         started
             and (
                 visible and PartyAd.saved.use_finder
+                or lobby_visible and pa_state().connected
                 or session ~= nil
                 or withdraw ~= nil
                 or (manual and manual.due ~= nil)
@@ -361,7 +363,7 @@ end
 local function pa_sync()
     local live = started and session ~= nil
     local connected = started and pa_state().connected
-    local watch_roster = started and (live or connected and (visible or PartyAd.saved.finder_chat == "all"))
+    local watch_roster = started and (live or connected and (visible or lobby_visible or PartyAd.saved.finder_chat == "all"))
     if not watch_roster then
         roster_due, R.previous = nil, nil
     end
@@ -392,6 +394,15 @@ function F.set_visible(on)
     if on and not roster_due then
         D.roster()
     end
+    pa_sync()
+end
+
+-- A lobby reader needs directory expiry and group changes, but never a
+-- /channelwho request or the full PartyAd window's other work.
+function F.set_lobby_visible(on)
+    if lobby_visible == on then return end
+    lobby_visible = on
+    if on and not visible and not roster_due and pa_state().connected then D.roster() end
     pa_sync()
 end
 local function pa_schedule(delay)
@@ -483,7 +494,7 @@ function PartyAd.OnFinderRoster()
         end
     end
     if not roster_due then
-        if not session and not visible and not D.leader and count == 0 then
+        if not session and not visible and not lobby_visible and not D.leader and count == 0 then
             return
         end
         local now = F.now()
@@ -578,7 +589,7 @@ function F.initialize()
     pa_sync()
 end
 function F.shutdown()
-    manual = nil
+    manual, lobby_visible = nil, false
     started, visible, withdraw = false, false, nil
     pa_finish(nil, false)
     PartyAd.finder_channel.shutdown()
@@ -1140,7 +1151,7 @@ function PartyAd.OnFinderUpdate()
         end
         return
     end
-    if visible or session then
+    if visible or session or lobby_visible then
         D.check(now)
     end
     if roster_due and now >= roster_due then
@@ -1149,6 +1160,7 @@ function PartyAd.OnFinderUpdate()
     if session then
         pa_timers(now)
     end
+    if lobby_visible then PartyAdWindow.RefreshLobby() end
     if (visible or PartyAd.finder_channel.manual_pending) and not loading and pa_state().connected then
         PartyAd.finder_channel.tick_members(now, session and (session.awaiting or session.due))
     end

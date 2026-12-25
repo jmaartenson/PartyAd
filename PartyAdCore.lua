@@ -1,7 +1,7 @@
 PartyAd = PartyAd or {}
 
 -- Core constants shared across runtime logic and UI.
-PartyAd.VERSION = "0.3.6"
+PartyAd.VERSION = "0.3.7"
 PartyAd.ROLE_TANK = "tank"
 PartyAd.ROLE_HEALER = "healer"
 PartyAd.ROLE_DPS = "dps"
@@ -664,6 +664,12 @@ function PartyAd.ensure_saved_defaults()
     if type(PartyAd.saved.purpose_mode) ~= "string" then
         PartyAd.saved.purpose_mode = PartyAd.PURPOSE_CUSTOM_KEY
     end
+    if type(PartyAd.saved.lfg_messages) ~= "table" then PartyAd.saved.lfg_messages = {} end
+    for key, text in pairs(PartyAd.saved.lfg_messages) do
+        if not PartyAd.find_purpose_preset(key) or type(text) ~= "string" or text == "" then
+            PartyAd.saved.lfg_messages[key] = nil
+        end
+    end
     if PartyAd.saved.use_scoreboard_spec_check == nil then
         PartyAd.saved.use_scoreboard_spec_check = true
     end
@@ -672,11 +678,7 @@ function PartyAd.ensure_saved_defaults()
     else
         PartyAd.saved.use_detected_roles_for_needs = (PartyAd.saved.use_detected_roles_for_needs == true)
     end
-    if PartyAd.saved.use_lfg_scan == nil then
-        PartyAd.saved.use_lfg_scan = false
-    else
-        PartyAd.saved.use_lfg_scan = (PartyAd.saved.use_lfg_scan == true)
-    end
+    PartyAd.saved.use_lfg_scan = PartyAd.saved.use_lfg_scan == nil or PartyAd.saved.use_lfg_scan == true
     PartyAd.saved.use_auto_partynote = PartyAd.saved.use_auto_partynote == nil or PartyAd.saved.use_auto_partynote == true
     PartyAd.saved.use_auto_inviter = PartyAd.saved.use_auto_inviter == true
     local invite_mode = PartyAd.saved.auto_invite_mode
@@ -5236,7 +5238,22 @@ function PartyAd.clear_partynote(is_manual)
     end
 end
 
-function PartyAd.build_advertise_text(missing)
+-- Typing and posting use the same formatter. Reserve the entire generated
+-- ad, including the contact link, before allowing any extra text.
+function PartyAd.format_lfg_message(head, suffix, text)
+    if not suffix then return head end
+    local room = math.max(0, 220 - #head - #suffix - #" - ")
+    if not text then return head .. suffix, nil, room end
+    if text:find("[%c<>]") then return nil, "Use one line of plain text.", room end
+    local clean = pa_trim(text)
+    if #clean > room then
+        return nil, "Shorten your LFG message by " .. (#clean - room) .. ".", room
+    end
+    if clean ~= "" then head = head .. " - " .. clean end
+    return head .. suffix, nil, room, clean
+end
+
+function PartyAd.build_advertise_text(missing, draft)
     missing = missing or PartyAd.get_missing_counts()
     local purpose = PartyAd.get_purpose()
 
@@ -5271,10 +5288,16 @@ function PartyAd.build_advertise_text(missing)
         local prefix = spots and "LFM " or ""
         local budget = 220 - #suffix
         base = pa_truncate(base, math.max(0, budget - #prefix - #detail))
-        return pa_truncate(prefix .. base .. detail, budget) .. suffix
+        local head = pa_truncate(prefix .. base .. detail, budget)
+        if draft then draft.head, draft.suffix = head, suffix end
+        local preset = PartyAd.get_purpose_mode()
+        local extra = preset ~= PartyAd.PURPOSE_CUSTOM_KEY and PartyAd.saved.lfg_messages[preset]
+        return PartyAd.format_lfg_message(head, suffix, extra)
     end
 
-    return pa_truncate(message, 220)
+    message = pa_truncate(message, 220)
+    if draft then draft.head, draft.suffix = message, nil end
+    return message
 end
 
 -- Sends to the player's current LFG slot; never guesses a number.
@@ -5285,7 +5308,18 @@ function PartyAd.advertise_lfg(solo_text, compact)
         if not solo_text and not compact then PartyAd.print("Not in the LFG channel; type /channeljoin LFG.") end
         return false
     end
-    local text = solo_text or PartyAd.build_advertise_text()
+    local text, reason = solo_text
+    if not text then
+        if PartyAdWindow and PartyAdWindow.ad_message_draft then
+            PartyAd.print("Save or cancel your LFG message first.")
+            return false
+        end
+        text, reason = PartyAd.build_advertise_text()
+        if not text then
+            PartyAd.print(reason)
+            return false
+        end
+    end
     local slot = "/" .. tostring(channel.number)
     if not PartyAd.send_chat_command(slot .. " " .. text) then return false end
     PartyAd.print("Advertised in LFG (" .. slot .. ").")

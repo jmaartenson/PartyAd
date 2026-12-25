@@ -323,7 +323,8 @@ local function paw_mini()
             if not PartyAd.advertise_lfg(nil, true) then W.OnCompactChannels() end
         end
     end, function()
-        return { "Post once in LFG", W.PlainChat(PartyAd.build_advertise_text()), colors = { ui.gold, ui.ink } }
+        local text, problem = PartyAd.build_advertise_text()
+        return problem or { "Post once in LFG", W.PlainChat(text), colors = { ui.gold, ui.ink } }
     end, ui.small)
     ui.link(m, "Less", 270, 30, 43, "-5m", function()
         W.AdjustTime(-5)
@@ -620,6 +621,7 @@ function W.RefreshFinder(reason)
         return
     end
     local tick = reason == "time"
+    if reason == "status" and W.SyncLobby then W.SyncLobby() end
     paw_launcher(PartyAd.finder.status())
     if not tick and W.FinderShowing() then
         ui.refresh_tools(f)
@@ -653,12 +655,14 @@ function W.InitializeFinderUi()
     ui.label("Root", "PartyAdNameMeasure", 0, 0, 840, "", ui.ink, ui.font)
     WindowSetShowing("RootPartyAdNameMeasure", false)
     ready = true
+    if W.InitLobby then W.InitLobby() end
     if W.IsShowing() then
         W.EnterRecruit()
     end
 end
 
 function W.ShutdownFinder()
+    if W.ShutdownLobby then W.ShutdownLobby() end
     paw_compact_channels(false)
     if not ready then
         return

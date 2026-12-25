@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.7] - 2026-12-25
+
+- Added PartyAd Finder to the Dungeons tab in the Scenario Lobby. You can now save a custom LFG message for each preset.
+
 ## [0.3.6] - 2026-12-23
 
 - UI fixes and CR15 presets for Sewers and Sacellum.

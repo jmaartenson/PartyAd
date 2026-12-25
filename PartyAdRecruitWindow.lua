@@ -364,8 +364,7 @@ function W.RefreshDiscovered()
         W.roster_rows = nil
         locked = listing.mode == "leading" and "Waiting for Finder to confirm your group."
             or listing.mode == "seeking" and "Stop looking or list your group in Finder first."
-            or PartyAd.saved.use_finder and "Click Start recruiting or list your group in Finder."
-            or "Click Start recruiting first."
+            or "Start recruiting to assign party roles."
     end
     local party = W.roster_rows ~= nil
     ui.show(b .. "ShowParty", not state.chat_only)
@@ -815,13 +814,14 @@ function W.RefreshRecruitAction()
     local active = leading or PartyAd.recruit_state ~= nil
     local disabled
     if not active then
-        disabled = status.mode == "seeking" and "Stop looking first, or use List in Finder to switch."
+        disabled = status.mode == "seeking" and "Stop looking first, or click 'List group in Finder' to switch."
             or PartyAd.get_purpose() == "" and "Choose a purpose or type your own first."
             or not PartyAd.finder.can_lead() and "You need to be solo or lead a party."
     end
     ui.show(b .. "Session", not status.proposal and not state.confirm)
     ui.show(b .. "Feedback", status.proposal ~= nil or state.confirm ~= nil)
-    ui.action(b .. "Session", active and "Stop recruiting" or "Start recruiting", disabled, active)
+    local start = state.supported and PartyAd.saved.use_finder and "Recruit without Finder" or "Start recruiting"
+    ui.action(b .. "Session", active and "Stop recruiting" or start, disabled, active)
     ui.refresh_tools(b)
 end
 
@@ -884,7 +884,7 @@ function W.RefreshRecruit()
     ui.show(b .. "CancelPurpose", proposal ~= nil)
     ui.show(b .. "AdvertiseButton", proposal == nil)
     ui.show(b .. "List", proposal ~= nil or (supported and not leading))
-    local label = state.confirm and "Confirm switch" or "List in Finder"
+    local label = state.confirm and "Confirm switch" or "List group in Finder"
     local question = state.confirm and "Replace your current Finder listing?"
         or (purpose == PartyAd.PURPOSE_CUSTOM_KEY and hint or "")
     local disabled
@@ -920,7 +920,10 @@ function W.BuildRecruit()
     paw_build_minimums()
     ui.fill(b, "NotePanel", 11, 496, W.default_width - 22, 52, 27, 29, 34)
     ui.fill(b, "NoteAccent", 11, 496, 3, 52, 189, 145, 73)
+    local hint_x = 39 + math.min(LabelGetTextDimensions(b .. "PreviewLabel"), 143)
+    ui.label(b, "NoteHint", hint_x, 497, 228, "(open parties only)", ui.muted, ui.small, "leftcenter", 24)
     ui.ad_panel(b)
+    W.BuildAdMessage()
     ui.label(b, "Progress", 207, 111, 156, "", ui.ink, ui.font, "rightcenter")
     ui.image(b, "Privacy", 370, 111, 25)
     local function privacy_hint()
@@ -1005,26 +1008,28 @@ function W.BuildRecruit()
         end
         return (state.hint or "") .. "\nUse Advertise in LFG to post a public ad."
     end)
-    ui.label(b, "Feedback", 28, W.footer_y + 8, 303, "", ui.muted, ui.small, "left", 46)
+    ui.label(b, "Feedback", 28, W.footer_y + 8, 284, "", ui.muted, ui.small, "left", 46)
     ui.button(b, "Session", 28, W.footer_y + 8, 233, "Start recruiting", paw_recruit, function()
         if PartyAd.recruit_state or PartyAd.finder.status().mode == "leading" then
             return ui.stop_hint()
         end
-        return "Start the enabled recruiting tools."
+        return "Start your recruiting tools without listing the group in Finder."
     end)
     ui.link(
         b,
         "Update",
-        675,
-        498,
-        92,
+        741,
+        496,
+        60,
         "Update",
         W.OnUpdateNote,
         "Update your open party's /partynote with the roles you need.",
-        ui.small
+        ui.small,
+        "leftcenter"
     )
-    ui.link(b, "Clear", 771, 498, 78, "Clear", W.OnClearNote, "Clear /partynote for your party.", ui.small)
-    ui.link(b, "List", 342, W.footer_y + 18, 195, "List in Finder", paw_list, function()
+    ui.link(b, "Clear", 804, 496, 45, "Clear", W.OnClearNote,
+        "Clear /partynote for your party.", ui.small, "rightcenter")
+    ui.button(b, "List", 322, W.footer_y + 8, 233, "List group in Finder", paw_list, function()
         local status = PartyAd.finder.status()
         if status.proposal then
             return status.proposal.supported and "Switch your Finder listing to the new activity."
@@ -1054,6 +1059,7 @@ function W.BuildRecruit()
 end
 
 function W.ResetRecruit()
+    W.ResetAdMessage()
     W.roster_rows = nil
     PartyAd.finder.status().proposal = nil
     state.confirm, state.correcting, state.right_click = nil, nil, nil

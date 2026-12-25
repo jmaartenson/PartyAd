@@ -4,9 +4,11 @@ PartyAd helps you find a group or recruit players in Return of Reckoning.
 
 The [PartyAd icon](https://maartenson.net/partyad-0.3.0-horn.png) opens the addon. If you've hidden it, use `/partyad`.
 
+With Finder enabled, open **Scenario Lobby → Dungeons** to see who's LFG and which roles groups need. Pick an activity, then **Find a group** or **Recruit players** to open it in PartyAd. Browsing doesn't queue you.
+
 ## Finding a group
 
-In [Find a group](https://maartenson.net/partyad-0.3.0-finder.png), pick the activities you're up for and the roles you can play. **Find Group** lists you in Finder. **Advertise in LFG** posts the preview once in public chat, even if you're unlisted.
+In [Find a group](https://maartenson.net/partyad-0.3.0-finder.png), pick the activities you're up for and the roles you can play, then click **List me in Finder**. **Advertise in LFG** posts the preview once in public chat, even if you're unlisted.
 
 You can also set your [experience](https://maartenson.net/partyad-0.3.0-experience.png) per activity.
 
@@ -18,9 +20,13 @@ While you're LFG, Finder checks if you and five others could form a [full group]
 
 ## Recruiting players
 
-In [Recruit players](https://maartenson.net/partyad-0.3.0-recruit.png), choose a purpose for the group and how many tanks, healers and DPS you want, including yourself. **List in Finder** advertises your group to other PartyAd users.
+In [Recruit players](https://maartenson.net/partyad-0.3.0-recruit.png), choose a purpose for the group and how many tanks, healers and DPS you want, including yourself.
 
-**Discovered** shows players listed in Finder and, if enabled, likely matches from LFG chat.
+**List group in Finder** starts recruiting and shows your group to other PartyAd users. **Recruit without Finder** starts the recruiting tools and leaves your group unlisted.
+
+Use **Add message** beside **LFG preview** to save a line for the selected preset. **Advertise in LFG** posts it with the roles you currently need.
+
+**Discovered** shows players listed in Finder. While **Recruit players** is open, PartyAd also looks for players in LFG and General chat. You can turn off **Scan LFG chat** in Settings.
 
 Click the gold arrows beside **Carry** to switch to **Anything** when any role will do. Right-click the arrows to choose either option from a menu. If all six spots are taken, lower a role target first.
 
