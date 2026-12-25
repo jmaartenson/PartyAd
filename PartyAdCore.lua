@@ -1,7 +1,7 @@
 PartyAd = PartyAd or {}
 
 -- Core constants shared across runtime logic and UI.
-PartyAd.VERSION = "0.3.7"
+PartyAd.VERSION = "0.3.8"
 PartyAd.ROLE_TANK = "tank"
 PartyAd.ROLE_HEALER = "healer"
 PartyAd.ROLE_DPS = "dps"

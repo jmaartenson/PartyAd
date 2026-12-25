@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.8] - 2026-12-25
+
+- Fixed a gap in the Dungeons tab divider and tidied up the others.
+
 ## [0.3.7] - 2026-12-25
 
 - Added PartyAd Finder to the Dungeons tab in the Scenario Lobby. You can now save a custom LFG message for each preset.

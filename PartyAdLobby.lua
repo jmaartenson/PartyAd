@@ -262,7 +262,7 @@ local function paw_build_list()
         "Groups recruiting for this activity.")
     ui.bind(ui.label(PAGE, "LFG", 274, 51, 38, "LFG", ui.muted, ui.small, "center"), nil,
         "Players looking for this activity in Finder.")
-    ui.make(PAGE, "Separator", "HorizontalResizeImage_DefaultSeparatorMiddle", 15, 468, 296, 8)
+    ui.make(PAGE, "Separator", "HorizontalResizeImage_DefaultSeparatorMiddle", 0, 468, 312, 8)
     ui.label(PAGE, "Farm", 21, 478, 282, "Public quests", ui.gold, ui.heading, "leftcenter", 32)
     for i, item in ipairs(F.activities()) do
         local key, activity = "Activity" .. i, item.key
@@ -299,7 +299,7 @@ local function paw_build_results()
         ui.bind(slot, nil, function() return ui.row_info(displayed_groups[index], false, true) end)
     end
     ui.label(PAGE, "EmptyGroups", 349, 144, 412, "", ui.muted, ui.font, "center", 88)
-    ui.make(PAGE, "Separator2", "HorizontalResizeImage_DefaultSeparatorMiddle", 340, 307, 427, 8)
+    ui.make(PAGE, "Separator2", "HorizontalResizeImage_DefaultSeparatorMiddle", 339, 307, 443, 8)
     ui.label(PAGE, "Looking", 345, 318, 205, "Who's LFG", ui.gold, ui.heading, "leftcenter", 32)
     ui.label(PAGE, "HowMany", 559, 320, 201, "", ui.muted, ui.small, "rightcenter")
     paw_pager("Player", 320)
@@ -334,7 +334,9 @@ local function paw_build()
     ButtonSetText(tab, L"Dungeons")
     ButtonSetStayDownFlag(tab, true)
     ButtonSetPressedFlag(tab, true)
-    ui.make(PAGE, "Trim", "Window_TabSeparatorRightSide", 296, 30, 482, 20)
+    -- The stock frame already draws both corners outside our inset panel.
+    ui.make(PAGE, "TrimLeft", "HorizontalResizeImage_TabSeparatorMiddle", 0, 31, 8, 5)
+    ui.make(PAGE, "Trim", "HorizontalResizeImage_TabSeparatorMiddle", 296, 31, 486, 5)
     ui.label(PAGE, "Source", 317, 6, 223, "PartyAd Finder (for now)", ui.gold, ui.small, "leftcenter")
     ui.label(PAGE, "Status", 546, 6, 218, "", ui.muted, ui.small, "rightcenter")
     paw_build_list()

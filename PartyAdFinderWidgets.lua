@@ -447,9 +447,21 @@ function ui.fill(parent, key, x, y, w, h, r, g, b)
     return name
 end
 
+-- Section lines meet the inside of the frame or the common column divider.
+local FRAME_INSET, COLUMN_X, BAND_BOTTOM = 7, 418, 91
+function ui.section_line(parent, key, y, side)
+    local left = side == "right" and COLUMN_X + 1 or FRAME_INSET
+    local right = side == "left" and COLUMN_X or W.default_width - FRAME_INSET
+    ui.make(parent, key, "HorizontalResizeImage_DefaultSeparatorMiddle", left, y, right - left, 8)
+end
+
+function ui.column_line(parent, key, bottom)
+    ui.fill(parent, key, COLUMN_X, BAND_BOTTOM, 1, bottom - BAND_BOTTOM, 69, 76, 86)
+end
+
 function ui.full_frame(parent)
     -- Match the side insets so the background meets the bottom trim.
-    ui.fill(parent, "Base", 7, 24, W.default_width - 14, W.default_height - 24 - 7, 14, 15, 19)
+    ui.fill(parent, "Base", FRAME_INSET, 24, W.default_width - 2 * FRAME_INSET, W.default_height - 24 - FRAME_INSET, 14, 15, 19)
     ui.make(parent, "Edge", "FullResizeImage_DefaultFrame", 0, 25, W.default_width, W.default_height - 25)
 end
 
@@ -540,8 +552,10 @@ function ui.preference_star(name, selected)
 end
 
 -- The Finder and Settings tabs share a shell. Only inactive tabs take clicks.
-local function paw_tab(parent, key, title, x, selected, switch, help)
-    local n = ui.make(parent, key, "Button_Tab", x, 46, 201, 46, not selected)
+local FIRST_TAB_X, TAB_WIDTH, CORNER_INSET = 14, 203, 4
+local function paw_tab(parent, key, title, index, selected, switch, help)
+    local x = FIRST_TAB_X + (index - 1) * TAB_WIDTH
+    local n = ui.make(parent, key, "Button_Tab", x, 46, TAB_WIDTH, 46, not selected)
     ButtonSetText(n, ui.wide(title))
     ButtonSetStayDownFlag(n, selected)
     ButtonSetPressedFlag(n, selected)
@@ -706,7 +720,7 @@ function ui.header(parent, width)
         parent,
         "Recruit",
         "Recruit players",
-        14,
+        1,
         parent == W.name,
         W.Show,
         "Recruit for your group, update your party note or post in LFG."
@@ -715,14 +729,18 @@ function ui.header(parent, width)
         parent,
         "Finder",
         "Find a group",
-        217,
+        2,
         parent == ui.finder,
         W.ShowFinder,
         "Browse groups or list yourself for one or more activities."
     )
     local hint = "Open Settings."
-    paw_tab(parent, "SettingsTab", "Settings", 420, false, W.ShowSettings, hint)
-    local edge = ui.make(parent, "TabTrim", "Window_TabSeparatorRightSide", 621, 0, width - 625, 20)
+    paw_tab(parent, "SettingsTab", "Settings", 3, false, W.ShowSettings, hint)
+    local left = ui.make(parent, "TabTrimLeft", "Window_TabSeparatorLeftSide", 0, 0, FIRST_TAB_X - CORNER_INSET, 20)
+    WindowClearAnchors(left)
+    WindowAddAnchor(left, "bottomleft", parent .. "Recruit", "topright", 0, -6)
+    local last_edge = FIRST_TAB_X + 3 * TAB_WIDTH
+    local edge = ui.make(parent, "TabTrim", "Window_TabSeparatorRightSide", 0, 0, width - last_edge - CORNER_INSET, 20)
     WindowClearAnchors(edge)
     WindowAddAnchor(edge, "bottomright", parent .. "SettingsTab", "topleft", 0, -6)
     local members = ui.label(parent, "BodyMembers", 113, 6, 166, "", ui.muted, ui.small, "leftcenter")
@@ -731,7 +749,7 @@ function ui.header(parent, width)
     ui.member_count(parent)
     ui.build_tools(parent)
     ui.fill(parent, "Band", 11, 37, width - 22, 53, 31, 35, 43)
-    ui.fill(parent, "BandLine", 11, 90, width - 22, 1, 84, 89, 101)
+    ui.fill(parent, "BandLine", FRAME_INSET, BAND_BOTTOM - 1, width - 2 * FRAME_INSET, 1, 84, 89, 101)
     ui.fill(parent, "Footer", 11, W.footer_y, width - 22, 55, 26, 29, 35)
     local horn = ui.image(parent, "Horn", 68, 2, 34, "PartyAd_Horn")
     WindowSetLayer(horn, Window.Layers.SECONDARY)

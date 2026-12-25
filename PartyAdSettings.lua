@@ -20,6 +20,7 @@ local settings = {
     "ToolsLine",
     "SoundLine",
     "SetupDivider",
+    "SetupSeparator",
     "SoundBand",
     "SoundSplit",
     "SetupSoundTitle",
@@ -242,14 +243,15 @@ end
 function W.BuildSettings()
     LabelSetTextColor(b .. "OptionsLabel", ui.gold[1], ui.gold[2], ui.gold[3])
     ui.make(f, "Setup", "Panel", 427, 99, 434, 510, true)
-    ui.fill(f, "SetupDivider", 418, 103, 1, 319, 69, 76, 86)
-    ui.make(f, "ToolsLine", "HorizontalResizeImage_DefaultSeparatorMiddle", 24, 253, 377, 8)
-    ui.make(f, "SoundLine", "HorizontalResizeImage_DefaultSeparatorMiddle", 21, 432, 836, 8)
+    ui.column_line(f, "SetupDivider", 432)
+    ui.section_line(f, "ToolsLine", 253, "left")
+    ui.section_line(f, "SetupSeparator", 364, "right")
+    ui.section_line(f, "SoundLine", 432)
     ui.fill(f, "SoundBand", 26, 488, 372, 39, 27, 30, 36)
-    ui.fill(f, "SoundSplit", 212, 496, 1, 23, 69, 76, 86)
+    ui.fill(f, "SoundSplit", 212, 488, 1, 39, 69, 76, 86)
     ui.label(a, "AlertsTitle", 12, 355, 310, "Notifications", ui.gold, ui.heading, "left", 31)
     ui.fill(a, "ChatBand", 10, 389, 412, 39, 27, 30, 36)
-    ui.fill(a, "ChatSplit", 197, 397, 1, 23, 69, 76, 86)
+    ui.fill(a, "ChatSplit", 197, 389, 1, 39, 69, 76, 86)
     ui.label(f, "SetupSoundTitle", 30, 454, 265, "Match sound", ui.gold, ui.heading, "left", 31)
     ui.link(f, "SetupSound", 36, 495, 165, "", function()
         local draft = W.settings_draft
@@ -302,7 +304,6 @@ function W.BuildSettings()
     ui.link(a, "More", 318, 226, 100, "+5 min", function()
         step(5)
     end, "Extend the selected duration by 5 minutes.")
-    ui.make(a, "Separator", "HorizontalResizeImage_DefaultSeparatorMiddle", 10, 265, 415, 8)
     local function toggle(field)
         return function()
             W.settings_draft[field] = not W.settings_draft[field]

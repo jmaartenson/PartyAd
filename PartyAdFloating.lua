@@ -317,7 +317,7 @@ local function paw_mini()
         return missing_hint
     end)
     ui.build_tools(m)
-    ui.fill(m, "ToolsLine", 18, 68, 442, 1, 68, 73, 82)
+    ui.fill(m, "ToolsLine", 4, 68, 472, 1, 68, 73, 82)
     ui.link(m, "Advertise", 298, 72, 160, "Advertise in LFG", function()
         if W.CompactShowing() and W.CanCompact() and PartyAd.finder.status().mode ~= "seeking" then
             if not PartyAd.advertise_lfg(nil, true) then W.OnCompactChannels() end
